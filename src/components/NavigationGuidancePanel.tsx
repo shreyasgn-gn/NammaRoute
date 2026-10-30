@@ -85,10 +85,24 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'tracking' | 'denied' | 'unavailable'>('idle');
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+  const watchIdRef = React.useRef<number | null>(null);
 
-  // Request live geolocation
+  // Clean up watcher on unmount
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  // Request live geolocation with watchPosition()
   const handleToggleGps = () => {
     if (gpsStatus === 'tracking') {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
       setUserCoords(null);
       setGpsStatus('idle');
       setGpsMessage(null);
@@ -102,7 +116,9 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
     }
 
     setGpsStatus('tracking');
-    navigator.geolocation.getCurrentPosition(
+    setGpsMessage('Acquiring high-accuracy GPS lock...');
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         setUserCoords({
           lat: pos.coords.latitude,
@@ -120,7 +136,7 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           setGpsMessage('Unable to acquire GPS signal. Manual progression enabled.');
         }
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 }
     );
   };
 

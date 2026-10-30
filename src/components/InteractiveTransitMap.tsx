@@ -48,6 +48,8 @@ import {
   ManeuverType,
 } from '../utils/navigationGuidance';
 import { getVerifiedStepMode } from '../utils/transitStages';
+import { useLiveJourneyTracking, LiveLocation } from '../utils/useLiveJourneyTracking';
+import { BottomNavigationPanel } from './BottomNavigationPanel';
 
 interface InteractiveTransitMapProps {
   originName: string;
@@ -232,7 +234,7 @@ function TransitPolylineRenderer({
   return null;
 }
 
-// Controller component to smoothly adjust camera bounds for route and steps
+// Controller component to smoothly adjust camera bounds for route, steps, and live GPS tracking
 function MapBoundsController({
   originCoords,
   destinationCoords,
@@ -240,6 +242,10 @@ function MapBoundsController({
   steps,
   selectedStepIndex,
   fitRouteTrigger,
+  isNavigating,
+  userLocation,
+  autoRecenter,
+  onUserDrag,
 }: {
   originCoords?: LocationCoordinates;
   destinationCoords?: LocationCoordinates;
@@ -247,11 +253,38 @@ function MapBoundsController({
   steps?: RouteStep[];
   selectedStepIndex?: number | null;
   fitRouteTrigger?: number;
+  isNavigating?: boolean;
+  userLocation?: { lat: number; lng: number } | null;
+  autoRecenter?: boolean;
+  onUserDrag?: () => void;
 }) {
   const map = useMap();
 
+  // Listen for user pan/drag interaction to disable auto-recenter
+  useEffect(() => {
+    if (!map || !onUserDrag) return;
+    const listener = map.addListener('dragstart', () => {
+      onUserDrag();
+    });
+    return () => {
+      google.maps.event.removeListener(listener);
+    };
+  }, [map, onUserDrag]);
+
+  // When actively navigating and autoRecenter is enabled, center smoothly on user location
+  useEffect(() => {
+    if (!map || !isNavigating || !userLocation || !autoRecenter) return;
+    map.panTo(userLocation);
+    const currentZoom = map.getZoom();
+    if (!currentZoom || currentZoom < 16) {
+      map.setZoom(16);
+    }
+  }, [map, isNavigating, userLocation, autoRecenter]);
+
   useEffect(() => {
     if (!map) return;
+    // When live navigation is active and autoRecenter is on, GPS panning takes precedence
+    if (isNavigating && userLocation && autoRecenter) return;
 
     // 1. If a specific step is selected, zoom directly to that step's segment (Requirement 3 & 12)
     if (
@@ -331,6 +364,9 @@ function MapBoundsController({
     steps,
     selectedStepIndex,
     fitRouteTrigger,
+    isNavigating,
+    userLocation,
+    autoRecenter,
   ]);
 
   return null;
@@ -578,48 +614,24 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
     }
   };
 
-  // User Geolocation state for live route guidance and Google Maps blue dot (Requirement 2)
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
-  const [geoStatus, setGeoStatus] = useState<'idle' | 'tracking' | 'denied' | 'unavailable'>('idle');
-  const [geoNotice, setGeoNotice] = useState<string | null>(null);
+  // Live Journey Tracking hook using browser Geolocation API with watchPosition() & clearWatch()
+  const tracking = useLiveJourneyTracking(
+    selectedRoute || null,
+    selectedStepIndex,
+    onSelectStepIndex ? (idx) => onSelectStepIndex(idx) : undefined
+  );
 
-  // Toggle device GPS tracking
-  const handleToggleGps = () => {
-    if (geoStatus === 'tracking') {
-      setUserLocation(null);
-      setGeoStatus('idle');
-      setGeoNotice(null);
-      return;
+  // Synchronize top-level navigation toggle with live tracking hook
+  useEffect(() => {
+    if (isNavigating && tracking.trackingStatus === 'idle') {
+      tracking.startTracking();
+    } else if (!isNavigating && (tracking.trackingStatus === 'tracking' || tracking.trackingStatus === 'paused')) {
+      tracking.endTracking();
     }
+  }, [isNavigating, tracking.trackingStatus, tracking]);
 
-    if (!navigator.geolocation) {
-      setGeoStatus('unavailable');
-      setGeoNotice('Geolocation is not supported by your browser.');
-      return;
-    }
-
-    setGeoStatus('tracking');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: Math.round(pos.coords.accuracy),
-        });
-        setGeoNotice(`GPS tracking active (±${Math.round(pos.coords.accuracy)}m accuracy)`);
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setGeoStatus('denied');
-          setGeoNotice('Location permission denied in browser. Use Next Step to advance manually.');
-        } else {
-          setGeoStatus('unavailable');
-          setGeoNotice('GPS signal unavailable. Step guidance is in manual mode.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
+  // Derived user location for markers and calculation
+  const userLocation = tracking.userLocation;
 
   // Calculate current maneuver, next maneuver, and remaining trip stats strictly from real route geometry (Requirement 7 & 8)
   const currentManeuver = currentStep
@@ -646,9 +658,21 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
     if (onSelectStepIndex && totalSteps > 0) {
       onSelectStepIndex(0);
     }
+    tracking.startTracking();
     if (onToggleNavigation && !isNavigating) {
       onToggleNavigation();
     }
+  };
+
+  const handleEndJourney = () => {
+    tracking.endTracking();
+    if (onSelectStepIndex) {
+      onSelectStepIndex(null);
+    }
+    if (onToggleNavigation && isNavigating) {
+      onToggleNavigation();
+    }
+    setFitRouteTrigger((prev) => prev + 1);
   };
 
   // Google Maps external transit link (Requirement 9)
@@ -772,8 +796,17 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             </button>
           </div>
 
-          {/* Start Journey button */}
-          {selectedRoute && !isStepFocused && (
+          {/* Start Journey / End Journey button */}
+          {selectedRoute && isNavigating ? (
+            <button
+              type="button"
+              onClick={handleEndJourney}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg shadow-2xs transition-colors active:scale-[0.98] cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3 text-red-600" />
+              <span>End Journey</span>
+            </button>
+          ) : selectedRoute && !isStepFocused ? (
             <button
               type="button"
               onClick={handleStartJourney}
@@ -782,20 +815,27 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
               <Play className="w-3 h-3 fill-white" />
               <span className="hidden sm:inline">Start Journey</span>
             </button>
-          )}
-
-          {/* Reset to Full Route button */}
-          {selectedRoute && isStepFocused && (
-            <button
-              type="button"
-              onClick={handleResetToFullRoute}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg shadow-2xs transition-colors cursor-pointer"
-              title="Show entire route on map"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">Full Route</span>
-            </button>
-          )}
+          ) : selectedRoute && isStepFocused ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleStartJourney}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs transition-colors active:scale-[0.98] cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-white" />
+                <span className="hidden sm:inline">Start Journey</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetToFullRoute}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                title="Show entire route on map"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Full Route</span>
+              </button>
+            </div>
+          ) : null}
 
           {/* Open in Google Maps External Button */}
           <a
@@ -883,6 +923,10 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 steps={selectedRoute?.steps}
                 selectedStepIndex={effectiveStepIndex}
                 fitRouteTrigger={fitRouteTrigger}
+                isNavigating={isNavigating}
+                userLocation={tracking.userLocation}
+                autoRecenter={tracking.autoRecenter}
+                onUserDrag={() => tracking.setAutoRecenter(false)}
               />
 
               {/* Transit & Walking Polyline Renderer with Highlighting & Dimming (Requirements 2, 4, 5, 6, 7) */}
@@ -943,16 +987,28 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 );
               })}
 
-              {/* Real-time User Location Marker (Google Maps pulsing blue dot per Requirement 2) */}
-              {userLocation && (
+              {/* Real-time User Location Marker (Google Maps pulsing blue dot with accuracy halo & heading) */}
+              {tracking.userLocation && (
                 <AdvancedMarker
-                  position={{ lat: userLocation.lat, lng: userLocation.lng }}
-                  title={`Your Current Position (±${userLocation.accuracy || 10}m accuracy)`}
+                  position={{ lat: tracking.userLocation.lat, lng: tracking.userLocation.lng }}
+                  title={`Your Live Position (±${tracking.userLocation.accuracy}m accuracy)`}
                   zIndex={999}
                 >
                   <div className="relative flex items-center justify-center -translate-x-1/2 -translate-y-1/2">
-                    <div className="w-8 h-8 rounded-full bg-blue-500/30 animate-ping absolute" />
-                    <div className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-lg relative z-10" />
+                    <div className="w-10 h-10 rounded-full bg-blue-500/25 animate-ping absolute" />
+                    <div className="w-8 h-8 rounded-full bg-blue-400/20 border border-blue-400/40 absolute" />
+                    {tracking.userLocation.heading !== null && (
+                      <div
+                        className="absolute w-6 h-6 flex items-center justify-center pointer-events-none"
+                        style={{
+                          transform: `rotate(${tracking.userLocation.heading}deg)`,
+                          transformOrigin: 'center center',
+                        }}
+                      >
+                        <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-b-[9px] border-b-blue-600 -translate-y-4 shadow-xs" />
+                      </div>
+                    )}
+                    <div className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md relative z-10" />
                   </div>
                 </AdvancedMarker>
               )}
@@ -1034,7 +1090,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                   Route Path Legend
                 </span>
-                {geoStatus === 'tracking' ? (
+                {tracking.trackingStatus === 'tracking' ? (
                   <span className="inline-flex items-center gap-1 text-[9px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
                     LIVE GPS
@@ -1199,7 +1255,66 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Floating Recenter Map Button (when user panned/dragged map during active navigation) */}
+            {isNavigating && tracking.userLocation && !tracking.autoRecenter && (
+              <div className="absolute top-3 right-3 z-20">
+                <button
+                  type="button"
+                  onClick={tracking.recenter}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900/90 hover:bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg backdrop-blur-xs border border-slate-700 active:scale-95 transition-all cursor-pointer"
+                >
+                  <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Recenter Map</span>
+                </button>
+              </div>
+            )}
+
+            {/* Off-Route Alert Banner */}
+            {isNavigating && tracking.offRouteInfo.isOffRoute && (
+              <div className="absolute top-3 left-3 right-3 sm:left-auto sm:right-3 z-20 max-w-sm">
+                <div className="bg-amber-500/95 text-slate-950 px-3.5 py-2.5 rounded-xl shadow-lg border border-amber-300 flex items-start gap-2.5 backdrop-blur-xs">
+                  <AlertTriangle className="w-4 h-4 text-slate-950 shrink-0 mt-0.5" />
+                  <div className="text-xs">
+                    <p className="font-bold">Off-Route Detected (~{tracking.offRouteInfo.distanceMeters}m away)</p>
+                    <p className="text-[11px] text-slate-900/90 mt-0.5">
+                      You are deviating from the planned transit corridor. Check your heading or head back to the nearest stop.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
+
+          {/* Live Navigation Guidance Panel (Google Maps-like bottom panel) */}
+          {isNavigating && selectedRoute && (
+            <div className="border-t border-slate-200">
+              <BottomNavigationPanel
+                trackingStatus={tracking.trackingStatus}
+                userLocation={tracking.userLocation}
+                statusMessage={tracking.statusMessage}
+                autoRecenter={tracking.autoRecenter}
+                activeStepIndex={effectiveStepIndex ?? 0}
+                totalSteps={totalSteps}
+                distanceTravelledMeters={tracking.distanceTravelledMeters}
+                totalDistanceMeters={tracking.totalDistanceMeters}
+                remainingDistanceMeters={tracking.remainingDistanceMeters}
+                progressPercent={tracking.progressPercent}
+                currentManeuver={currentManeuver}
+                nextManeuver={nextManeuver}
+                offRouteInfo={tracking.offRouteInfo}
+                transportNotice={tracking.transportNotice}
+                transportMode={activeSegmentMode}
+                onPause={tracking.pauseTracking}
+                onResume={tracking.resumeTracking}
+                onEndJourney={handleEndJourney}
+                onRecenter={tracking.recenter}
+                onPrevStep={handlePrevStep}
+                onNextStep={handleNextStep}
+                onOpenGoogleMaps={() => window.open(googleMapsDirectionsUrl, '_blank')}
+              />
+            </div>
+          )}
 
           {/* Map Footer Bar with Markers Key */}
           <div className="px-4 py-2.5 bg-white border-t border-slate-200 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">

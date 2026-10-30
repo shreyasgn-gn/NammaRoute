@@ -26,6 +26,8 @@ import {
   Layers,
   Sparkles,
   ArrowRight,
+  Play,
+  RotateCcw,
 } from 'lucide-react';
 
 const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
@@ -201,6 +203,19 @@ export default function App() {
     setErrorMessage(null);
   };
 
+  const handleStartJourney = () => {
+    setIsNavigating(true);
+    if (selectedStepIndex === null) {
+      setSelectedStepIndex(0);
+    }
+    setViewMode('map');
+  };
+
+  const handleEndJourney = () => {
+    setIsNavigating(false);
+    setSelectedStepIndex(null);
+  };
+
   const scrollToSection = (id: string) => {
     const targetId = id === 'transport-guide' ? 'transit-essentials' : id;
     const element = document.getElementById(targetId);
@@ -354,6 +369,26 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {isNavigating ? (
+                    <button
+                      type="button"
+                      onClick={handleEndJourney}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-red-600" />
+                      <span>End Journey</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStartJourney}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs transition-colors active:scale-[0.98] cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-white" />
+                      <span>Start Journey</span>
+                    </button>
+                  )}
+
                   <a
                     href={googleMapsDirectionsUrl}
                     target="_blank"
