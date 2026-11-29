@@ -251,7 +251,7 @@ export const NearbyStopsPanel: React.FC<NearbyStopsPanelProps> = ({
           </div>
         </div>
       ) : filteredStops.length > 0 ? (
-        <div className="space-y-2 max-h-[290px] overflow-y-auto pr-1">
+        <div className="space-y-2.5 lg:max-h-[540px] overflow-y-auto pr-1">
           {filteredStops.map((stop, idx) => {
             const isMetro = stop.type === 'METRO';
             return (
@@ -264,12 +264,12 @@ export const NearbyStopsPanel: React.FC<NearbyStopsPanelProps> = ({
                   delay: Math.min(idx * 0.035, 0.22),
                   ease: [0.22, 1, 0.36, 1],
                 }}
-                className="nr-card-hover p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300 flex flex-col gap-2"
+                className="p-3 rounded-xl border border-slate-200 bg-white hover:border-slate-300 flex flex-col gap-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2 min-w-0">
+                  <div className="flex items-start gap-2.5 min-w-0">
                     <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
                         isMetro ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'
                       }`}
                     >
@@ -299,7 +299,7 @@ export const NearbyStopsPanel: React.FC<NearbyStopsPanelProps> = ({
                   </div>
 
                   {stop.distanceMeters !== undefined && (
-                    <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
+                    <span className="nr-tabular text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
                       {stop.distanceMeters < 1000
                         ? `${stop.distanceMeters} m`
                         : `${(stop.distanceMeters / 1000).toFixed(1)} km`}
@@ -307,21 +307,21 @@ export const NearbyStopsPanel: React.FC<NearbyStopsPanelProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/60">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onSetOrigin(stop.name, { lat: stop.lat, lng: stop.lng })}
-                      className="nr-btn text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50 cursor-pointer"
+                      className="nr-btn text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50 cursor-pointer"
                     >
-                      + Origin
+                      Use as From
                     </button>
                     <button
                       type="button"
                       onClick={() => onSetDestination(stop.name, { lat: stop.lat, lng: stop.lng })}
-                      className="nr-btn text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white text-red-700 border border-red-300 hover:bg-red-50 cursor-pointer"
+                      className="nr-btn text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white text-red-700 border border-red-300 hover:bg-red-50 cursor-pointer"
                     >
-                      + Dest
+                      Use as To
                     </button>
                   </div>
 
@@ -330,10 +330,10 @@ export const NearbyStopsPanel: React.FC<NearbyStopsPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onFocusStopOnMap(stop)}
-                        className="nr-btn inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-900 text-white hover:bg-slate-700 cursor-pointer"
+                        className="nr-btn inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-700 cursor-pointer"
                       >
                         <MapPin className="w-3 h-3 text-emerald-400" />
-                        <span>Map</span>
+                        <span>View on Map</span>
                       </button>
                     )}
                     {stop.googleMapsUri && (

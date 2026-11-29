@@ -49,7 +49,7 @@ import {
   ManeuverType,
 } from '../utils/navigationGuidance';
 import { getVerifiedStepMode } from '../utils/transitStages';
-import { useLiveJourneyTracking, LiveLocation } from '../utils/useLiveJourneyTracking';
+import { useLiveJourneyTracking, LiveLocation, LiveJourneyTrackingState } from '../utils/useLiveJourneyTracking';
 import { BottomNavigationPanel } from './BottomNavigationPanel';
 
 interface InteractiveTransitMapProps {
@@ -69,6 +69,10 @@ interface InteractiveTransitMapProps {
   focusedNearbyStop?: NearbyTransitStop | null;
   onSelectNearbyOrigin?: (name: string, coords: LocationCoordinates) => void;
   onSelectNearbyDestination?: (name: string, coords: LocationCoordinates) => void;
+  externalTracking?: LiveJourneyTrackingState;
+  hideNavigationDock?: boolean;
+  mapTitle?: string;
+  mapSubtitle?: string;
   className?: string;
 }
 
@@ -584,6 +588,10 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
   focusedNearbyStop = null,
   onSelectNearbyOrigin,
   onSelectNearbyDestination,
+  externalTracking,
+  hideNavigationDock = false,
+  mapTitle,
+  mapSubtitle,
   className = '',
 }) => {
   // Local view mode state with external sync
@@ -830,21 +838,26 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
     }
   };
 
-  // Live Journey Tracking hook using browser Geolocation API with watchPosition() & clearWatch()
-  const tracking = useLiveJourneyTracking(
-    selectedRoute || null,
+  // Live Journey Tracking hook: pass null route when parent provides externalTracking so only ONE GPS watchPosition runs
+  const internalTracking = useLiveJourneyTracking(
+    externalTracking ? null : selectedRoute || null,
     selectedStepIndex,
     onSelectStepIndex ? (idx) => onSelectStepIndex(idx) : undefined
   );
+  const tracking = externalTracking || internalTracking;
 
-  // Synchronize top-level navigation toggle with live tracking hook
+  // Synchronize top-level navigation toggle with internal tracking only when parent didn't pass externalTracking
   useEffect(() => {
-    if (isNavigating && tracking.trackingStatus === 'idle') {
-      tracking.startTracking();
-    } else if (!isNavigating && (tracking.trackingStatus === 'tracking' || tracking.trackingStatus === 'paused')) {
-      tracking.endTracking();
+    if (externalTracking) return;
+    if (isNavigating && internalTracking.trackingStatus === 'idle') {
+      internalTracking.startTracking();
+    } else if (
+      !isNavigating &&
+      (internalTracking.trackingStatus === 'tracking' || internalTracking.trackingStatus === 'paused')
+    ) {
+      internalTracking.endTracking();
     }
-  }, [isNavigating, tracking.trackingStatus, tracking]);
+  }, [externalTracking, isNavigating, internalTracking.trackingStatus, internalTracking]);
 
   // Derived user location for markers and calculation, plus smoothed coordinate interpolation between real GPS fixes
   const userLocation = tracking.userLocation;
@@ -912,32 +925,6 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
     return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(originParam)}&destination=${encodeURIComponent(destParam)}&travelmode=transit`;
   }, [originCoords, destinationCoords, originName, destinationName]);
 
-  // Check if API key is not configured
-  if (!isApiKeyConfigured) {
-    return (
-      <div className={`space-y-3 ${className}`}>
-        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start justify-between gap-3 shadow-2xs">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-amber-950">
-                Google Maps API Configuration Pending
-              </p>
-              <p className="text-amber-800 mt-0.5">
-                Configure <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-semibold">VITE_GOOGLE_MAPS_API_KEY</code> in environment settings to enable live interactive map rendering, Place Autocomplete, Street View, and transit polylines.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <TransitMapPlaceholder
-          startLocation={originName}
-          destination={destinationName}
-        />
-      </div>
-    );
-  }
-
   // Dynamically determine the active transport mode strictly from the actual step navigation data (Requirement 2, 3, 4, 5, 6, 9)
   const activeSegmentMode: 'WALK' | 'BUS' | 'METRO' | null = useMemo(() => {
     if (!isStepFocused || !currentStep) return null;
@@ -965,6 +952,32 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
   const remainingStepsCount =
     effectiveStepIndex !== null ? Math.max(0, totalSteps - effectiveStepIndex - 1) : 0;
 
+  // Check if API key is not configured
+  if (!isApiKeyConfigured) {
+    return (
+      <div className={`space-y-3 ${className}`}>
+        <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start justify-between gap-3 shadow-2xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-amber-950">
+                Google Maps API Configuration Pending
+              </p>
+              <p className="text-amber-800 mt-0.5">
+                Configure <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-semibold">VITE_GOOGLE_MAPS_API_KEY</code> in environment settings to enable live interactive map rendering, Place Autocomplete, Street View, and transit polylines.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <TransitMapPlaceholder
+          startLocation={originName}
+          destination={destinationName}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className={`w-full bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs flex flex-col ${className}`}>
       {/* Map Header Toolbar with Controls */}
@@ -979,17 +992,20 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900 leading-none">
-              {viewMode === 'streetview' ? 'Street View Preview' : 'Interactive Route Map'}
+              {viewMode === 'streetview'
+                ? 'Street View Preview'
+                : mapTitle || 'Interactive Route Map'}
             </h3>
             <span className="text-[10px] text-slate-500 font-medium">
-              Google Maps Platform · {viewMode === 'streetview' ? '360° Real Road Imagery' : 'Step Geometry & Corridors'}
+              {viewMode === 'streetview'
+                ? 'Google Street View · 360° Road Imagery'
+                : mapSubtitle || 'Google Maps · Transit Corridors & Live Stops'}
             </span>
           </div>
         </div>
 
         {/* Toolbar Action Buttons & View Mode Switcher */}
         <div className="flex items-center gap-2">
-          {/* Map vs Street View Switcher (Requirement: simple Map / Street View switch) */}
           <div className="inline-flex items-center p-0.5 bg-slate-200/90 rounded-lg text-xs font-semibold">
             <button
               type="button"
@@ -1018,17 +1034,19 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             </button>
           </div>
 
-          {/* Start Journey / End Journey button */}
-          {selectedRoute && isNavigating ? (
+          {selectedRoute && isStepFocused && !isNavigating && (
             <button
               type="button"
-              onClick={handleEndJourney}
-              className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg shadow-2xs cursor-pointer"
+              onClick={handleResetToFullRoute}
+              className="nr-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg shadow-2xs cursor-pointer"
+              title="Show entire route on map"
             >
-              <RotateCcw className="w-3 h-3 text-red-600" />
-              <span>End Journey</span>
+              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+              <span className="hidden sm:inline">Full Route</span>
             </button>
-          ) : selectedRoute && !isStepFocused ? (
+          )}
+
+          {selectedRoute && !isNavigating && !hideNavigationDock && (
             <button
               type="button"
               onClick={handleStartJourney}
@@ -1037,29 +1055,8 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
               <Play className="w-3 h-3 fill-white" />
               <span className="hidden sm:inline">Start Journey</span>
             </button>
-          ) : selectedRoute && isStepFocused ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleStartJourney}
-                className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer"
-              >
-                <Play className="w-3 h-3 fill-white" />
-                <span className="hidden sm:inline">Start Journey</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetToFullRoute}
-                className="nr-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg shadow-2xs cursor-pointer"
-                title="Show entire route on map"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                <span className="hidden sm:inline">Full Route</span>
-              </button>
-            </div>
-          ) : null}
+          )}
 
-          {/* Open in Google Maps External Button */}
           <a
             href={googleMapsDirectionsUrl}
             target="_blank"
@@ -1648,8 +1645,8 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Live Navigation Guidance Panel (Google Maps-like bottom panel + Get-Down Alerts) */}
-          {isNavigating && selectedRoute && (
+          {/* Live Navigation Guidance Panel (when not hosted externally by App Live Journey view) */}
+          {!hideNavigationDock && isNavigating && selectedRoute && (
             <div className="border-t border-slate-200">
               <BottomNavigationPanel
                 trackingStatus={tracking.trackingStatus}
@@ -1684,7 +1681,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 onRecenter={tracking.recenter}
                 onPrevStep={handlePrevStep}
                 onNextStep={handleNextStep}
-                onOpenGoogleMaps={() => window.open(googleMapsDirectionsUrl, '_blank')}
+                googleMapsUrl={googleMapsDirectionsUrl}
               />
             </div>
           )}

@@ -29,6 +29,7 @@ import { SavedPlace, SavedPlaceCategory, TravelHistoryItem } from '../types/stor
 import { LocationCoordinates } from '../types/transit';
 
 interface SavedPlacesAndHistoryPanelProps {
+  view?: 'places' | 'history' | 'both';
   savedPlaces: SavedPlace[];
   travelHistory: TravelHistoryItem[];
   currentOriginName?: string;
@@ -81,6 +82,7 @@ function formatHistoryTime(ts: number): string {
 }
 
 export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProps> = ({
+  view = 'both',
   savedPlaces,
   travelHistory,
   currentOriginName,
@@ -96,7 +98,8 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
   onDeleteHistoryItem,
   onClearAllHistory,
 }) => {
-  const [activeTab, setActiveTab] = useState<'places' | 'history'>('places');
+  const [internalTab, setInternalTab] = useState<'places' | 'history'>('places');
+  const activeTab = view === 'both' ? internalTab : view;
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [labelInput, setLabelInput] = useState<string>('');
@@ -171,42 +174,66 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
   });
 
   return (
-    <div id="saved-history" className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3.5">
+    <div id="saved-history" className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-2xs space-y-4">
       {/* Header & Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-        <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('places')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
-              activeTab === 'places'
-                ? 'bg-white text-emerald-800 shadow-2xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Bookmark className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Saved Places ({savedPlaces.length})</span>
-          </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        {view === 'both' ? (
+          <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setInternalTab('places')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                activeTab === 'places'
+                  ? 'bg-white text-emerald-800 shadow-2xs font-bold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Saved Places ({savedPlaces.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('history')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
-              activeTab === 'history'
-                ? 'bg-white text-emerald-800 shadow-2xs font-bold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <History className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Travel History ({travelHistory.length})</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setInternalTab('history')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                activeTab === 'history'
+                  ? 'bg-white text-emerald-800 shadow-2xs font-bold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Travel History ({travelHistory.length})</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              {activeTab === 'places' ? (
+                <Bookmark className="w-4 h-4" />
+              ) : (
+                <History className="w-4 h-4" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                {activeTab === 'places'
+                  ? `Saved Places (${savedPlaces.length})`
+                  : `Travel History (${travelHistory.length})`}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {activeTab === 'places'
+                  ? 'Save Home, College, Office, or favourite Bengaluru stops for quick route planning.'
+                  : 'Review past Bengaluru searches and repeat any journey in one tap.'}
+              </p>
+            </div>
+          </div>
+        )}
 
         {activeTab === 'places' && (
           <button
             type="button"
             onClick={() => openAddForm('custom')}
-            className="nr-btn inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer"
+            className="nr-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Place</span>
@@ -223,14 +250,14 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
                     onClearAllHistory();
                     setConfirmClearAll(false);
                   }}
-                  className="nr-btn px-2.5 py-1 text-[11px] font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
+                  className="nr-btn px-3 py-1.5 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
                 >
                   Confirm Clear All
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClearAll(false)}
-                  className="nr-btn px-2 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer"
+                  className="nr-btn px-2.5 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -239,9 +266,9 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
               <button
                 type="button"
                 onClick={() => setConfirmClearAll(true)}
-                className="nr-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
+                className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl cursor-pointer"
               >
-                <Trash2 className="w-3 h-3" />
+                <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear History</span>
               </button>
             )}
@@ -402,27 +429,27 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
 
           {/* Saved Places List */}
           {savedPlaces.length > 0 ? (
-            <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+            <div className={view === 'both' ? 'space-y-2 max-h-[260px] overflow-y-auto pr-1' : 'grid grid-cols-1 md:grid-cols-2 gap-3'}>
               {savedPlaces.map((place) => (
                 <div
                   key={place.id}
-                  className="nr-card-hover p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white flex flex-col gap-2"
+                  className="p-3.5 rounded-xl border border-slate-200 bg-white hover:border-slate-300 flex flex-col justify-between gap-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 min-w-0">
-                      <div className="w-7 h-7 rounded-lg bg-emerald-100/80 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
-                        {getCategoryIcon(place.category, 'w-3.5 h-3.5')}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                        {getCategoryIcon(place.category, 'w-4 h-4')}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-bold text-slate-900 truncate">
                             {place.label}
                           </span>
-                          <span className="text-[10px] font-semibold uppercase text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-semibold uppercase text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                             {place.category}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 truncate mt-0.5">
+                        <p className="text-xs text-slate-600 truncate mt-0.5">
                           {place.address}
                         </p>
                       </div>
@@ -433,7 +460,7 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
                         type="button"
                         onClick={() => openEditForm(place)}
                         aria-label={`Edit ${place.label}`}
-                        className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -441,27 +468,27 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
                         type="button"
                         onClick={() => onDeletePlace(place.id)}
                         aria-label={`Delete ${place.label}`}
-                        className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/60">
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => onSetOrigin(place.address, place.coordinates)}
-                      className="nr-btn text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50 cursor-pointer"
+                      className="nr-btn text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-50 cursor-pointer"
                     >
-                      + Origin
+                      Use as From
                     </button>
                     <button
                       type="button"
                       onClick={() => onSetDestination(place.address, place.coordinates)}
-                      className="nr-btn text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white text-red-700 border border-red-300 hover:bg-red-50 cursor-pointer"
+                      className="nr-btn text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white text-red-700 border border-red-300 hover:bg-red-50 cursor-pointer"
                     >
-                      + Dest
+                      Use as To
                     </button>
                   </div>
                 </div>
@@ -508,7 +535,7 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
             )}
 
             {filteredHistory.length > 0 ? (
-              <div className="space-y-2 max-h-[290px] overflow-y-auto pr-1">
+              <div className={view === 'both' ? 'space-y-2 max-h-[290px] overflow-y-auto pr-1' : 'space-y-2.5'}>
                 {filteredHistory.map((item) => {
                   const isMetro = item.transportType === 'METRO';
                   const isBusMetro = item.transportType === 'BUS_METRO';
@@ -517,13 +544,13 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
                   return (
                     <div
                       key={item.id}
-                      className="nr-card-hover p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white space-y-2"
+                      className="p-3.5 rounded-xl border border-slate-200 bg-white hover:border-slate-300 space-y-2.5"
                     >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
                           <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${
                               isMetro
                                 ? 'bg-purple-100 text-purple-800'
                                 : isBusMetro
@@ -544,18 +571,18 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
                             )}
                             <span>{item.categoryLabel}</span>
                           </span>
-                          <span className="text-[10px] text-slate-400 font-medium">
+                          <span className="nr-tabular text-[11px] text-slate-500 font-medium">
                             {formatHistoryTime(item.timestamp)}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 flex-wrap">
-                          <span className="truncate max-w-[140px]">{item.originName}</span>
-                          <ArrowRight className="w-3 h-3 text-emerald-600 shrink-0" />
-                          <span className="truncate max-w-[140px]">{item.destinationName}</span>
+                        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900 flex-wrap">
+                          <span>{item.originName}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>{item.destinationName}</span>
                         </div>
 
-                        <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+                        <p className="nr-tabular text-xs text-slate-600 mt-1">
                           {item.routeSummary}
                           {item.durationText ? ` · ${item.durationText}` : ''}
                           {item.distanceText ? ` (${item.distanceText})` : ''}
@@ -566,24 +593,24 @@ export const SavedPlacesAndHistoryPanel: React.FC<SavedPlacesAndHistoryPanelProp
                         type="button"
                         onClick={() => onDeleteHistoryItem(item.id)}
                         aria-label="Delete history entry"
-                        className="p-1 text-slate-400 hover:text-red-600 rounded shrink-0 cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded shrink-0 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                       <button
                         type="button"
                         onClick={() => onRepeatHistoryTrip(item)}
-                        className="nr-btn inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                        className="nr-btn inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                       >
-                        <RotateCcw className="w-3 h-3" />
+                        <RotateCcw className="w-3.5 h-3.5" />
                         <span>Repeat Journey</span>
                       </button>
 
                       {item.transitLines && item.transitLines.length > 0 && (
-                        <span className="text-[10px] text-slate-500 font-medium truncate">
+                        <span className="text-[11px] text-slate-500 font-medium truncate">
                           Lines: {item.transitLines.join(' → ')}
                         </span>
                       )}

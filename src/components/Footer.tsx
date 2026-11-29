@@ -1,59 +1,99 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React from 'react';
 import { Compass, ExternalLink } from 'lucide-react';
+import { AppSection } from './Navbar';
+import { GuideTab } from './TravelGuideModal';
 
 interface FooterProps {
-  onScrollTo: (id: string) => void;
+  onSelectSection: (section: AppSection) => void;
+  onOpenGuide: (tab: GuideTab) => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onScrollTo }) => {
+export const Footer: React.FC<FooterProps> = ({ onSelectSection, onOpenGuide }) => {
+  const handleNav = (section: AppSection) => {
+    onSelectSection(section);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <footer className="bg-slate-900 text-slate-400 py-10 border-t border-slate-800">
+    <footer className="bg-slate-900 text-slate-400 pt-8 pb-24 md:pb-8 border-t border-slate-800">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pb-8 border-b border-slate-800">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pb-6 border-b border-slate-800">
           {/* Brand Area */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-2.5 text-white">
-              <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white">
-                <Compass className="w-5 h-5" />
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 text-white">
+              <div className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center text-white">
+                <Compass className="w-4 h-4" />
               </div>
-              <span className="text-lg font-bold tracking-tight">Namma Route</span>
+              <span className="text-base font-bold tracking-tight">Namma Route</span>
             </div>
-            <p className="text-xs sm:text-sm text-slate-400 max-w-sm leading-relaxed">
-              Your Bengaluru travel companion for planning journeys by bus, metro and walking.
+            <p className="text-xs text-slate-400 max-w-sm leading-relaxed">
+              Your Bengaluru travel companion for planning journeys by BMTC bus, Namma Metro, and safe walking routes.
             </p>
           </div>
 
-          {/* Application Navigation */}
+          {/* App Sections & Guides */}
           <div>
-            <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider mb-3">
-              Application Navigation
+            <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider mb-2.5">
+              Explore App
             </h4>
-            <ul className="space-y-2 text-xs">
+            <ul className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs">
               <li>
                 <button
                   type="button"
-                  onClick={() => onScrollTo('route-finder')}
+                  onClick={() => handleNav('plan')}
                   className="hover:text-emerald-400 transition-colors cursor-pointer"
                 >
-                  Find My Route
+                  Plan Journey
                 </button>
               </li>
               <li>
                 <button
                   type="button"
-                  onClick={() => onScrollTo('transit-essentials')}
+                  onClick={() => handleNav('nearby')}
                   className="hover:text-emerald-400 transition-colors cursor-pointer"
                 >
-                  Transport Guide
+                  Nearby Stops
                 </button>
               </li>
               <li>
                 <button
                   type="button"
-                  onClick={() => onScrollTo('how-to-use')}
+                  onClick={() => handleNav('saved')}
+                  className="hover:text-emerald-400 transition-colors cursor-pointer"
+                >
+                  Saved Places
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => handleNav('history')}
+                  className="hover:text-emerald-400 transition-colors cursor-pointer"
+                >
+                  Travel History
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onOpenGuide('how-to-use')}
                   className="hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   How to Use
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onOpenGuide('transport')}
+                  className="hover:text-emerald-400 transition-colors cursor-pointer"
+                >
+                  Transport Guide
                 </button>
               </li>
             </ul>
@@ -61,10 +101,10 @@ export const Footer: React.FC<FooterProps> = ({ onScrollTo }) => {
 
           {/* Official Transit Resources */}
           <div>
-            <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider mb-3">
+            <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider mb-2.5">
               Official Transit Resources
             </h4>
-            <ul className="space-y-2.5 text-xs text-slate-400">
+            <ul className="space-y-2 text-xs text-slate-400">
               <li>
                 <a
                   href="https://mybmtc.karnataka.gov.in/"
@@ -92,7 +132,7 @@ export const Footer: React.FC<FooterProps> = ({ onScrollTo }) => {
         </div>
 
         {/* Copyright */}
-        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+        <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <p>© 2026 Namma Route — Bengaluru Travel Assistant.</p>
         </div>
       </div>

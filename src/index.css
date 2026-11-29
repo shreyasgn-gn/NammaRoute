@@ -11,7 +11,11 @@
   --color-bmtc-blue: #2563eb;
   --color-metro-purple: #7c3aed;
   --color-walk-green: #059669;
-  --radius-card: 18px;
+  --radius-card: 16px;
+}
+
+.nr-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes nr-fade-up {

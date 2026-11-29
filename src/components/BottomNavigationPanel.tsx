@@ -69,6 +69,7 @@ interface BottomNavigationPanelProps {
   onPrevStep: () => void;
   onNextStep: () => void;
   onOpenGoogleMaps?: () => void;
+  googleMapsUrl?: string;
   voiceSupported?: boolean;
   voiceEnabled?: boolean;
   onToggleVoice?: () => void;
@@ -131,6 +132,7 @@ export const BottomNavigationPanel: React.FC<BottomNavigationPanelProps> = ({
   onPrevStep,
   onNextStep,
   onOpenGoogleMaps,
+  googleMapsUrl,
   voiceSupported = false,
   voiceEnabled = false,
   onToggleVoice,
@@ -336,7 +338,7 @@ export const BottomNavigationPanel: React.FC<BottomNavigationPanelProps> = ({
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
           <span>Journey Progress</span>
-          <span className="font-bold text-white">{progressPercent}%</span>
+          <span className="nr-tabular font-bold text-white">{progressPercent}%</span>
         </div>
         <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden border border-slate-700/50">
           <motion.div
@@ -349,7 +351,7 @@ export const BottomNavigationPanel: React.FC<BottomNavigationPanelProps> = ({
       </div>
 
       {/* 4-Item Live Metrics Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+      <div className="nr-tabular grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
         <div className="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/60">
           <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-semibold">
             Travelled
@@ -579,7 +581,18 @@ export const BottomNavigationPanel: React.FC<BottomNavigationPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {onOpenGoogleMaps && (
+          {googleMapsUrl ? (
+            <a
+              href={googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="nr-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-white cursor-pointer"
+              title="Open Google Maps app"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden sm:inline">Google Maps</span>
+            </a>
+          ) : onOpenGoogleMaps ? (
             <button
               type="button"
               onClick={onOpenGoogleMaps}
@@ -589,7 +602,7 @@ export const BottomNavigationPanel: React.FC<BottomNavigationPanelProps> = ({
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
               <span className="hidden sm:inline">Google Maps</span>
             </button>
-          )}
+          ) : null}
 
           <button
             type="button"
