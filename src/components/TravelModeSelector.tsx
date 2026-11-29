@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { Bus, Train, Footprints, GitFork, Check } from 'lucide-react';
 import { TRAVEL_MODES } from '../data/bengaluruLocations';
 import { TravelMode } from '../types/transit';
@@ -36,27 +37,32 @@ export const TravelModeSelector: React.FC<TravelModeSelectorProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {TRAVEL_MODES.map((mode) => {
+        {TRAVEL_MODES.map((mode, idx) => {
           const isSelected = selectedMode === mode.id;
 
           return (
-            <button
+            <motion.button
               key={mode.id}
               type="button"
               onClick={() => onSelectMode(mode.id)}
               aria-pressed={isSelected}
-              className={`text-left p-4 rounded-xl border transition-all duration-150 relative flex flex-col justify-between group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer ${
+              initial={{ opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.3, delay: idx * 0.05, ease: [0.22, 1, 0.36, 1] }}
+              whileTap={{ scale: 0.985 }}
+              className={`nr-card-hover text-left p-4 rounded-xl border relative flex flex-col justify-between group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer ${
                 isSelected
                   ? 'border-emerald-600 bg-emerald-50/40 ring-2 ring-emerald-600/30 shadow-xs'
-                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 hover:shadow-2xs'
+                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 hover:shadow-sm'
               }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-2.5">
                   <div
-                    className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors duration-200 ${
                       isSelected
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-emerald-600 text-white shadow-xs'
                         : 'bg-slate-100 text-slate-700 group-hover:bg-slate-200'
                     }`}
                   >
@@ -64,10 +70,15 @@ export const TravelModeSelector: React.FC<TravelModeSelectorProps> = ({
                   </div>
 
                   {isSelected ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 rounded px-2 py-0.5 shadow-2xs">
+                    <motion.span
+                      initial={{ scale: 0.85, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ duration: 0.18 }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-300 rounded px-2 py-0.5 shadow-2xs"
+                    >
                       <Check className="w-3 h-3 text-emerald-600 stroke-[3]" />
                       Active
-                    </span>
+                    </motion.span>
                   ) : (
                     <span className="text-[11px] font-medium text-slate-400">
                       {mode.kannadaName}
@@ -100,7 +111,7 @@ export const TravelModeSelector: React.FC<TravelModeSelectorProps> = ({
                   Best for: <span className="text-slate-700">{mode.bestFor}</span>
                 </span>
               </div>
-            </button>
+            </motion.button>
           );
         })}
       </div>

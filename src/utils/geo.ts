@@ -91,3 +91,39 @@ export function getStepTravelHeading(
 
   return 0; // Default North
 }
+
+/**
+ * Computes minimum distance in meters from point P to line segment [A, B]
+ * using equirectangular local projection (accurate for city-scale navigation segments).
+ */
+export function pointToSegmentDistanceMeters(
+  p: { lat: number; lng: number },
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const rad = Math.PI / 180;
+  const meanLatRad = ((a.lat + b.lat + p.lat) / 3) * rad;
+  const metersPerDegLat = 111132.92;
+  const metersPerDegLng = 111412.84 * Math.cos(meanLatRad);
+
+  const ax = (a.lng - p.lng) * metersPerDegLng;
+  const ay = (a.lat - p.lat) * metersPerDegLat;
+  const bx = (b.lng - p.lng) * metersPerDegLng;
+  const by = (b.lat - p.lat) * metersPerDegLat;
+
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+
+  if (lenSq < 1e-6) {
+    return Math.round(Math.hypot(ax, ay));
+  }
+
+  // Project origin (0,0) onto segment A->B
+  const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lenSq));
+  const closestX = ax + t * dx;
+  const closestY = ay + t * dy;
+
+  return Math.round(Math.hypot(closestX, closestY));
+}
+

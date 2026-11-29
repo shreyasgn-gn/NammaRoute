@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   MapPin,
   Navigation,
@@ -237,7 +238,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
             type="button"
             onClick={handleUseCurrentLocation}
             disabled={isLocating}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-slate-300 rounded-lg shadow-2xs transition-all whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
+            className="nr-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-slate-300 rounded-lg shadow-2xs whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
           >
             {isLocating ? (
               <>
@@ -254,31 +255,37 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
         </div>
 
         {/* Location Notice (GPS error or success) */}
-        {locationNotice && (
-          <div
-            className={`mb-3.5 p-3 rounded-xl text-xs flex items-start gap-2.5 shadow-2xs ${
-              locationNotice.type === 'error'
-                ? 'bg-amber-50 border border-amber-200 text-amber-900'
-                : 'bg-emerald-50 border border-emerald-200 text-emerald-900'
-            }`}
-          >
-            <AlertCircle
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                locationNotice.type === 'error' ? 'text-amber-600' : 'text-emerald-600'
+        <AnimatePresence>
+          {locationNotice && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className={`mb-3.5 p-3 rounded-xl text-xs flex items-start gap-2.5 shadow-2xs ${
+                locationNotice.type === 'error'
+                  ? 'bg-amber-50 border border-amber-200 text-amber-900'
+                  : 'bg-emerald-50 border border-emerald-200 text-emerald-900'
               }`}
-            />
-            <div className="flex-1 font-medium">
-              <span>{locationNotice.message}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setLocationNotice(null)}
-              className="text-slate-400 hover:text-slate-600 cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+              <AlertCircle
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  locationNotice.type === 'error' ? 'text-amber-600' : 'text-emerald-600'
+                }`}
+              />
+              <div className="flex-1 font-medium">
+                <span>{locationNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocationNotice(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="flex flex-col gap-3 relative">
           {/* Starting Location (Origin) */}
@@ -345,52 +352,60 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
             </div>
 
             {/* Autocomplete Dropdown for Origin */}
-            {activeDropdown === 'start' && isGoogleMapsLoaded && startLocation.trim().length >= 2 && (
-              <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden max-h-60 overflow-y-auto">
-                <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
-                  <span>Google Maps Places & Transit Stops</span>
-                  {startAutocomplete.isLoading && <span>Searching Bengaluru...</span>}
-                </div>
-
-                {startAutocomplete.suggestions.length > 0 ? (
-                  <ul className="divide-y divide-slate-100">
-                    {startAutocomplete.suggestions.map((item, idx) => {
-                      const mainText =
-                        item.placePrediction?.mainText?.text ||
-                        item.placePrediction?.text?.text ||
-                        '';
-                      const secondaryText = item.placePrediction?.secondaryText?.text;
-
-                      return (
-                        <li key={idx}>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectStartSuggestion(item)}
-                            className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 focus:bg-emerald-50/60 focus:outline-none flex items-start gap-2.5 transition-colors"
-                          >
-                            <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                            <div className="flex-1 min-w-0">
-                              <span className="text-xs font-semibold text-slate-900 block truncate">
-                                {mainText}
-                              </span>
-                              {secondaryText && (
-                                <span className="text-[11px] text-slate-500 block truncate">
-                                  {secondaryText}
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : !startAutocomplete.isLoading ? (
-                  <div className="p-3 text-center text-xs text-slate-500">
-                    No matching places found for "{startLocation}" in Bengaluru.
+            <AnimatePresence>
+              {activeDropdown === 'start' && isGoogleMapsLoaded && startLocation.trim().length >= 2 && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4, scale: 0.99 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden max-h-60 overflow-y-auto"
+                >
+                  <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
+                    <span>Google Maps Places & Transit Stops</span>
+                    {startAutocomplete.isLoading && <span>Searching Bengaluru...</span>}
                   </div>
-                ) : null}
-              </div>
-            )}
+
+                  {startAutocomplete.suggestions.length > 0 ? (
+                    <ul className="divide-y divide-slate-100">
+                      {startAutocomplete.suggestions.map((item, idx) => {
+                        const mainText =
+                          item.placePrediction?.mainText?.text ||
+                          item.placePrediction?.text?.text ||
+                          '';
+                        const secondaryText = item.placePrediction?.secondaryText?.text;
+
+                        return (
+                          <li key={idx}>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectStartSuggestion(item)}
+                              className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 focus:bg-emerald-50/60 focus:outline-none flex items-start gap-2.5 transition-colors cursor-pointer"
+                            >
+                              <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                              <div className="flex-1 min-w-0">
+                                <span className="text-xs font-semibold text-slate-900 block truncate">
+                                  {mainText}
+                                </span>
+                                {secondaryText && (
+                                  <span className="text-[11px] text-slate-500 block truncate">
+                                    {secondaryText}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : !startAutocomplete.isLoading ? (
+                    <div className="p-3 text-center text-xs text-slate-500">
+                      No matching places found for "{startLocation}" in Bengaluru.
+                    </div>
+                  ) : null}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Nearby Transit Stops around Origin Box (when coordinates exist) */}
             {startCoords && (nearbyStops.length > 0 || isLoadingNearbyStops) && (
@@ -423,7 +438,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
                       Click any stop to depart directly from it. Note: The closest station might not always offer direct routes to your destination.
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      {nearbyStops.map((stop) => {
+                      {nearbyStops.slice(0, 6).map((stop) => {
                         return (
                           <button
                             key={stop.id}
@@ -460,9 +475,9 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
               onClick={onSwapLocations}
               aria-label="Swap starting location and destination"
               title="Swap starting location and destination"
-              className="relative z-10 px-3.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-700 hover:text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50/70 transition-all text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
+              className="nr-btn relative z-10 px-3.5 py-1.5 rounded-full border border-slate-200 bg-white text-slate-700 hover:text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50/70 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
             >
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-600 transition-transform group-hover:rotate-180" />
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-600 transition-transform duration-200 group-hover:rotate-180" />
               <span>Swap Locations</span>
             </button>
           </div>
@@ -531,52 +546,60 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
             </div>
 
             {/* Autocomplete Dropdown for Destination */}
-            {activeDropdown === 'destination' && isGoogleMapsLoaded && destination.trim().length >= 2 && (
-              <div className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden max-h-60 overflow-y-auto">
-                <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
-                  <span>Google Maps Places & Landmarks</span>
-                  {destAutocomplete.isLoading && <span>Searching Bengaluru...</span>}
-                </div>
-
-                {destAutocomplete.suggestions.length > 0 ? (
-                  <ul className="divide-y divide-slate-100">
-                    {destAutocomplete.suggestions.map((item, idx) => {
-                      const mainText =
-                        item.placePrediction?.mainText?.text ||
-                        item.placePrediction?.text?.text ||
-                        '';
-                      const secondaryText = item.placePrediction?.secondaryText?.text;
-
-                      return (
-                        <li key={idx}>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectDestSuggestion(item)}
-                            className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 focus:bg-emerald-50/60 focus:outline-none flex items-start gap-2.5 transition-colors cursor-pointer"
-                          >
-                            <MapPin className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                            <div className="flex-1 min-w-0">
-                              <span className="text-xs font-semibold text-slate-900 block truncate">
-                                {mainText}
-                              </span>
-                              {secondaryText && (
-                                <span className="text-[11px] text-slate-500 block truncate">
-                                  {secondaryText}
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : !destAutocomplete.isLoading ? (
-                  <div className="p-3 text-center text-xs text-slate-500">
-                    No matching places found for "{destination}" in Bengaluru.
+            <AnimatePresence>
+              {activeDropdown === 'destination' && isGoogleMapsLoaded && destination.trim().length >= 2 && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4, scale: 0.99 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute z-30 left-0 right-0 mt-1 bg-white rounded-xl border border-slate-200 shadow-lg overflow-hidden max-h-60 overflow-y-auto"
+                >
+                  <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
+                    <span>Google Maps Places & Landmarks</span>
+                    {destAutocomplete.isLoading && <span>Searching Bengaluru...</span>}
                   </div>
-                ) : null}
-              </div>
-            )}
+
+                  {destAutocomplete.suggestions.length > 0 ? (
+                    <ul className="divide-y divide-slate-100">
+                      {destAutocomplete.suggestions.map((item, idx) => {
+                        const mainText =
+                          item.placePrediction?.mainText?.text ||
+                          item.placePrediction?.text?.text ||
+                          '';
+                        const secondaryText = item.placePrediction?.secondaryText?.text;
+
+                        return (
+                          <li key={idx}>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectDestSuggestion(item)}
+                              className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 focus:bg-emerald-50/60 focus:outline-none flex items-start gap-2.5 transition-colors cursor-pointer"
+                            >
+                              <MapPin className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                              <div className="flex-1 min-w-0">
+                                <span className="text-xs font-semibold text-slate-900 block truncate">
+                                  {mainText}
+                                </span>
+                                {secondaryText && (
+                                  <span className="text-[11px] text-slate-500 block truncate">
+                                    {secondaryText}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : !destAutocomplete.isLoading ? (
+                    <div className="p-3 text-center text-xs text-slate-500">
+                      No matching places found for "{destination}" in Bengaluru.
+                    </div>
+                  ) : null}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -589,7 +612,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
             <button
               type="button"
               onClick={() => onChangeRoutingPreference('DEFAULT')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+              className={`nr-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
                 routingPreference === 'DEFAULT'
                   ? 'bg-white text-emerald-800 shadow-2xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -600,7 +623,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
             <button
               type="button"
               onClick={() => onChangeRoutingPreference('FEWER_TRANSFERS')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+              className={`nr-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
                 routingPreference === 'FEWER_TRANSFERS'
                   ? 'bg-white text-emerald-800 shadow-2xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -611,7 +634,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
             <button
               type="button"
               onClick={() => onChangeRoutingPreference('LESS_WALKING')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+              className={`nr-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
                 routingPreference === 'LESS_WALKING'
                   ? 'bg-white text-emerald-800 shadow-2xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -623,26 +646,32 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
         </div>
 
         {/* Error Message Notice */}
-        {errorMessage && (
-          <div
-            role="alert"
-            className="mt-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2.5"
-          >
-            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <p className="font-semibold text-red-900">Required Input Missing</p>
-              <p className="text-red-700 text-xs mt-0.5">{errorMessage}</p>
-            </div>
-            <button
-              type="button"
-              onClick={onClearError}
-              className="text-red-400 hover:text-red-700 focus:outline-none"
-              aria-label="Dismiss error"
+        <AnimatePresence>
+          {errorMessage && (
+            <motion.div
+              role="alert"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2.5"
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="font-semibold text-red-900">Required Input Missing</p>
+                <p className="text-red-700 text-xs mt-0.5">{errorMessage}</p>
+              </div>
+              <button
+                type="button"
+                onClick={onClearError}
+                className="text-red-400 hover:text-red-700 focus:outline-none cursor-pointer"
+                aria-label="Dismiss error"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Popular Bengaluru Hubs Quick Selector */}
         <div className="mt-5 pt-4 border-t border-slate-100">
@@ -714,7 +743,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
                       type="button"
                       onClick={() => handleSetStart(loc.name)}
                       aria-label={`Set ${shortName} as Origin`}
-                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-md transition-colors border cursor-pointer ${
+                      className={`nr-btn text-[11px] font-semibold px-2 py-0.5 rounded-md border cursor-pointer ${
                         isStart
                           ? 'bg-emerald-600 text-white border-emerald-600'
                           : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
@@ -726,7 +755,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
                       type="button"
                       onClick={() => handleSetDestination(loc.name)}
                       aria-label={`Set ${shortName} as Destination`}
-                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-md transition-colors border cursor-pointer ${
+                      className={`nr-btn text-[11px] font-semibold px-2 py-0.5 rounded-md border cursor-pointer ${
                         isDest
                           ? 'bg-red-600 text-white border-red-600'
                           : 'bg-white text-red-700 border-red-300 hover:bg-red-50'
@@ -746,7 +775,7 @@ export const RouteSearchForm: React.FC<RouteSearchFormProps> = ({
           <button
             type="submit"
             disabled={isLoading}
-            className="w-full py-3.5 px-6 rounded-xl text-white font-extrabold text-sm sm:text-base bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed shadow-sm hover:shadow transition-all duration-150 flex items-center justify-center gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-600 cursor-pointer"
+            className="nr-btn w-full py-3.5 px-6 rounded-xl text-white font-extrabold text-sm sm:text-base bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-slate-400 disabled:cursor-not-allowed shadow-sm hover:shadow flex items-center justify-center gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-600 cursor-pointer"
           >
             {isLoading ? (
               <>

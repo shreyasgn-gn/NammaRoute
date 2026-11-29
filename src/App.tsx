@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import { Navbar } from './components/Navbar';
 import { RouteSearchForm } from './components/RouteSearchForm';
 import { TravelModeSelector } from './components/TravelModeSelector';
@@ -15,8 +16,21 @@ import { HowToUseSection } from './components/HowToUseSection';
 import { TransitEssentials } from './components/TransitEssentials';
 import { Footer } from './components/Footer';
 import { MapsConfigGuideModal } from './components/MapsConfigGuideModal';
+import { NearbyStopsPanel } from './components/NearbyStopsPanel';
+import { SavedPlacesAndHistoryPanel } from './components/SavedPlacesAndHistoryPanel';
 import { TravelMode, LocationCoordinates } from './types/transit';
-import { TransitRoutesResponse, NearbyTransitStop } from './types/routes';
+import { TransitRoutesResponse, NearbyTransitStop, JourneyRoute } from './types/routes';
+import { SavedPlace, SavedPlaceCategory, TravelHistoryItem } from './types/storage';
+import {
+  getSavedPlaces,
+  saveNewPlace,
+  updateSavedPlace,
+  deleteSavedPlace,
+  getTravelHistory,
+  recordJourneyHistory,
+  deleteHistoryItem,
+  clearAllTravelHistory,
+} from './utils/storage';
 import {
   ChevronDown,
   ChevronUp,
@@ -43,7 +57,12 @@ export default function App() {
   const [routingPreference, setRoutingPreference] = useState<'DEFAULT' | 'FEWER_TRANSFERS' | 'LESS_WALKING'>('DEFAULT');
 
   const [nearbyStops, setNearbyStops] = useState<NearbyTransitStop[]>([]);
+  const [nearbyReferenceCoords, setNearbyReferenceCoords] = useState<LocationCoordinates | undefined>(undefined);
+  const [focusedNearbyStop, setFocusedNearbyStop] = useState<NearbyTransitStop | null>(null);
   const [isLoadingNearbyStops, setIsLoadingNearbyStops] = useState<boolean>(false);
+
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>(() => getSavedPlaces());
+  const [travelHistory, setTravelHistory] = useState<TravelHistoryItem[]>(() => getTravelHistory());
 
   const [routesResponse, setRoutesResponse] = useState<TransitRoutesResponse | null>(null);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState<number>(0);
@@ -91,10 +110,12 @@ export default function App() {
   const handleFetchNearbyStops = async (lat: number, lng: number) => {
     try {
       setIsLoadingNearbyStops(true);
+      setNearbyReferenceCoords({ lat, lng });
+      setFocusedNearbyStop(null);
       const res = await fetch('/api/places/nearby-transit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lat, lng, radius: 1500 }),
+        body: JSON.stringify({ lat, lng, radius: 2000 }),
       });
 
       if (!res.ok) {
@@ -110,10 +131,45 @@ export default function App() {
     }
   };
 
-  // Main Route Finder handler: queries server-side Google Routes API
-  const handleFindRoutes = async () => {
-    const trimmedStart = startLocation.trim();
-    const trimmedDest = destination.trim();
+  // Search transit stops/stations in Bengaluru by name or area
+  const handleSearchNearbyStops = async (query: string) => {
+    try {
+      setIsLoadingNearbyStops(true);
+      setFocusedNearbyStop(null);
+      const res = await fetch('/api/places/nearby-transit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lat: nearbyReferenceCoords?.lat ?? startCoords?.lat,
+          lng: nearbyReferenceCoords?.lng ?? startCoords?.lng,
+          query,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error('Failed to search transit stops');
+      }
+
+      const data = await res.json();
+      setNearbyStops(data.stops || []);
+    } catch (err) {
+      console.error('Error searching nearby transit:', err);
+    } finally {
+      setIsLoadingNearbyStops(false);
+    }
+  };
+
+  // Helper: Execute route search with explicit overrides (used by both form submit & Repeat History)
+  const executeFindRoutes = async (params?: {
+    originName?: string;
+    originCoords?: LocationCoordinates;
+    destName?: string;
+    destCoords?: LocationCoordinates;
+  }) => {
+    const trimmedStart = (params?.originName ?? startLocation).trim();
+    const trimmedDest = (params?.destName ?? destination).trim();
+    const effStartCoords = params?.originName !== undefined ? params.originCoords : startCoords;
+    const effDestCoords = params?.destName !== undefined ? params.destCoords : destCoords;
 
     if (!trimmedStart && !trimmedDest) {
       setErrorMessage('Please enter both your starting location and destination to plan your journey.');
@@ -144,13 +200,13 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           origin: {
-            lat: startCoords?.lat,
-            lng: startCoords?.lng,
+            lat: effStartCoords?.lat,
+            lng: effStartCoords?.lng,
             name: trimmedStart,
           },
           destination: {
-            lat: destCoords?.lat,
-            lng: destCoords?.lng,
+            lat: effDestCoords?.lat,
+            lng: effDestCoords?.lng,
             name: trimmedDest,
           },
           routingPreference,
@@ -165,22 +221,38 @@ export default function App() {
       const data: TransitRoutesResponse = await response.json();
       setRoutesResponse(data);
 
-      // If coordinates were resolved by geocoding on server, update state
-      if (data.origin && (!startCoords || startCoords.lat !== data.origin.lat)) {
-        setStartCoords({ lat: data.origin.lat, lng: data.origin.lng });
+      const resolvedOriginCoords = data.origin
+        ? { lat: data.origin.lat, lng: data.origin.lng }
+        : effStartCoords;
+      const resolvedDestCoords = data.destination
+        ? { lat: data.destination.lat, lng: data.destination.lng }
+        : effDestCoords;
+
+      if (resolvedOriginCoords) {
+        setStartCoords(resolvedOriginCoords);
       }
-      if (data.destination && (!destCoords || destCoords.lat !== data.destination.lat)) {
-        setDestCoords({ lat: data.destination.lat, lng: data.destination.lng });
+      if (resolvedDestCoords) {
+        setDestCoords(resolvedDestCoords);
       }
 
-      // Default selection to recommended route index and clear step selection
+      // Default selection to recommended route index and log to Travel History
       if (data.routes && data.routes.length > 0) {
         const recIndex = data.routes.findIndex((r) => r.isRecommended);
-        setSelectedRouteIndex(recIndex >= 0 ? recIndex : 0);
+        const chosenIdx = recIndex >= 0 ? recIndex : 0;
+        setSelectedRouteIndex(chosenIdx);
         setSelectedStepIndex(null);
+
+        const chosenRoute: JourneyRoute = data.routes[chosenIdx];
+        const nextHistory = recordJourneyHistory({
+          originName: trimmedStart,
+          originCoords: resolvedOriginCoords,
+          destinationName: trimmedDest,
+          destinationCoords: resolvedDestCoords,
+          route: chosenRoute,
+        });
+        setTravelHistory(nextHistory);
       }
 
-      // Scroll smoothly to results area
       setTimeout(() => {
         const resultsEl = document.getElementById('visual-journey-workspace');
         if (resultsEl) {
@@ -193,6 +265,51 @@ export default function App() {
     } finally {
       setIsLoadingRoutes(false);
     }
+  };
+
+  const handleFindRoutes = () => executeFindRoutes();
+
+  const handleRepeatHistoryTrip = (item: TravelHistoryItem) => {
+    setStartLocation(item.originName);
+    setStartCoords(item.originCoords);
+    setDestination(item.destinationName);
+    setDestCoords(item.destinationCoords);
+    setIsNavigating(false);
+    setSelectedStepIndex(null);
+    executeFindRoutes({
+      originName: item.originName,
+      originCoords: item.originCoords,
+      destName: item.destinationName,
+      destCoords: item.destinationCoords,
+    });
+  };
+
+  const handleSavePlace = (input: {
+    label: string;
+    category: SavedPlaceCategory;
+    address: string;
+    coordinates?: LocationCoordinates;
+  }) => {
+    setSavedPlaces(saveNewPlace(input));
+  };
+
+  const handleUpdatePlace = (
+    id: string,
+    updates: Partial<Pick<SavedPlace, 'label' | 'category' | 'address' | 'coordinates'>>
+  ) => {
+    setSavedPlaces(updateSavedPlace(id, updates));
+  };
+
+  const handleDeletePlace = (id: string) => {
+    setSavedPlaces(deleteSavedPlace(id));
+  };
+
+  const handleDeleteHistoryItem = (id: string) => {
+    setTravelHistory(deleteHistoryItem(id));
+  };
+
+  const handleClearAllHistory = () => {
+    setTravelHistory(clearAllTravelHistory());
   };
 
   const handleResetSearch = () => {
@@ -209,6 +326,17 @@ export default function App() {
       setSelectedStepIndex(0);
     }
     setViewMode('map');
+    if (activeRoute) {
+      setTravelHistory(
+        recordJourneyHistory({
+          originName: startLocation,
+          originCoords: startCoords,
+          destinationName: destination,
+          destinationCoords: destCoords,
+          route: activeRoute,
+        })
+      );
+    }
   };
 
   const handleEndJourney = () => {
@@ -267,10 +395,15 @@ export default function App() {
 
       <main className="flex-1">
         {/* Hero Section */}
-        <section className="bg-gradient-to-b from-slate-50 to-white pt-10 pb-8 sm:pt-12 sm:pb-10 border-b border-slate-100">
+        <section className="bg-gradient-to-b from-slate-50 to-white pt-10 pb-8 sm:pt-12 sm:pb-10 border-b border-slate-100 overflow-hidden">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center sm:text-left">
             <div className="max-w-3xl">
-              <div className="flex items-center gap-2 mb-2.5 text-xs text-slate-500 font-medium">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="flex items-center justify-center sm:justify-start gap-2 mb-2.5 text-xs text-slate-500 font-medium"
+              >
                 <span className="font-semibold text-emerald-700 tracking-wide uppercase">
                   Bengaluru Travel Assistant
                 </span>
@@ -280,26 +413,49 @@ export default function App() {
                 <span>Namma Metro</span>
                 <span aria-hidden="true" className="text-slate-300">·</span>
                 <span>Walking Routes</span>
-              </div>
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-[#0B1E3F] tracking-tight text-balance leading-tight">
+              </motion.div>
+              <motion.h1
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-[#0B1E3F] tracking-tight text-balance leading-tight"
+              >
                 Find Your Way Around Bengaluru
-              </h1>
-              <p className="text-base sm:text-lg text-slate-600 mt-2.5 font-medium text-balance">
+              </motion.h1>
+              <motion.p
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.42, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+                className="text-base sm:text-lg text-slate-600 mt-2.5 font-medium text-balance"
+              >
                 Simple, reliable travel guidance for everyone.
-              </p>
-              <p className="text-xs sm:text-sm text-slate-500 mt-2 leading-relaxed max-w-2xl">
+              </motion.p>
+              <motion.p
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.42, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="text-xs sm:text-sm text-slate-500 mt-2 leading-relaxed max-w-2xl"
+              >
                 Depart from your current location or enter any Bengaluru address to discover verified BMTC bus connections, Namma Metro corridors, and first-mile/last-mile walking directions.
-              </p>
+              </motion.p>
             </div>
           </div>
         </section>
 
         {/* Search & Planner Section */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+          <AnimatePresence mode="wait">
           {/* If NO routes yet: Standard Clean Planning View */}
           {!routesResponse || !routesResponse.success ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Left Column: Route Search Form */}
+            <motion.div
+              key="planning-view"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+            >
+              {/* Left Column: Route Search Form + Saved Places & Travel History */}
               <div className="lg:col-span-6 space-y-6">
                 <div>
                   <h2 className="text-xl font-bold text-slate-900 tracking-tight mb-1">
@@ -329,10 +485,60 @@ export default function App() {
                   isLoadingNearbyStops={isLoadingNearbyStops}
                   onFetchNearbyStops={handleFetchNearbyStops}
                 />
+
+                {/* Route Loading Skeleton / Empty Transit Response Notice when searching from Planning View */}
+                <AnimatePresence>
+                  {(isLoadingRoutes || (routesResponse && !routesResponse.success)) && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.24 }}
+                    >
+                      <JourneyResultsArea
+                        routesResponse={routesResponse}
+                        selectedRouteIndex={selectedRouteIndex}
+                        onSelectRouteIndex={setSelectedRouteIndex}
+                        selectedStepIndex={selectedStepIndex}
+                        onSelectStepIndex={handleSelectStep}
+                        activeViewMode={viewMode}
+                        onChangeViewMode={setViewMode}
+                        isNavigating={isNavigating}
+                        onToggleNavigation={() => setIsNavigating((prev) => !prev)}
+                        isLoading={isLoadingRoutes}
+                        errorMessage={null}
+                        startLocation={startLocation}
+                        destination={destination}
+                        startCoords={startCoords}
+                        destCoords={destCoords}
+                        onResetSearch={handleResetSearch}
+                        selectedMode={selectedMode}
+                        onChangeMode={setSelectedMode}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <SavedPlacesAndHistoryPanel
+                  savedPlaces={savedPlaces}
+                  travelHistory={travelHistory}
+                  currentOriginName={startLocation}
+                  currentOriginCoords={startCoords}
+                  currentDestName={destination}
+                  currentDestCoords={destCoords}
+                  onSavePlace={handleSavePlace}
+                  onUpdatePlace={handleUpdatePlace}
+                  onDeletePlace={handleDeletePlace}
+                  onSetOrigin={handleStartLocationChange}
+                  onSetDestination={handleDestinationChange}
+                  onRepeatHistoryTrip={handleRepeatHistoryTrip}
+                  onDeleteHistoryItem={handleDeleteHistoryItem}
+                  onClearAllHistory={handleClearAllHistory}
+                />
               </div>
 
-              {/* Right Column: Interactive Map Preview */}
-              <div className="lg:col-span-6">
+              {/* Right Column: Interactive Map Preview + Nearby Bus Stops & Metro Stations */}
+              <div className="lg:col-span-6 space-y-6">
                 <InteractiveTransitMap
                   originName={startLocation}
                   destinationName={destination}
@@ -344,12 +550,35 @@ export default function App() {
                   onSelectStepIndex={() => {}}
                   isNavigating={false}
                   onToggleNavigation={() => {}}
+                  nearbyStops={nearbyStops}
+                  focusedNearbyStop={focusedNearbyStop}
+                  onSelectNearbyOrigin={handleStartLocationChange}
+                  onSelectNearbyDestination={handleDestinationChange}
+                />
+
+                <NearbyStopsPanel
+                  stops={nearbyStops}
+                  isLoading={isLoadingNearbyStops}
+                  referenceCoords={nearbyReferenceCoords}
+                  onDiscoverByGPS={(coords) => handleFetchNearbyStops(coords.lat, coords.lng)}
+                  onSearchStops={handleSearchNearbyStops}
+                  onSetOrigin={handleStartLocationChange}
+                  onSetDestination={handleDestinationChange}
+                  onFocusStopOnMap={(stop) => setFocusedNearbyStop(stop)}
                 />
               </div>
-            </div>
+            </motion.div>
           ) : (
             /* When Routes ARE available: Immersive Google Maps-Style Visual Journey Experience (Requirements 1, 5, 6, 7, 8, 9, 10) */
-            <div id="visual-journey-workspace" className="space-y-6 scroll-mt-20">
+            <motion.div
+              key="active-journey-view"
+              id="visual-journey-workspace"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-6 scroll-mt-20"
+            >
               {/* Quick Route Header Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-slate-50 border border-slate-200 rounded-2xl shadow-2xs">
                 <div className="flex items-center gap-2">
@@ -427,6 +656,10 @@ export default function App() {
                       onToggleNavigation={() => setIsNavigating((prev) => !prev)}
                       activeViewMode={viewMode}
                       onChangeViewMode={setViewMode}
+                      nearbyStops={nearbyStops}
+                      focusedNearbyStop={focusedNearbyStop}
+                      onSelectNearbyOrigin={handleStartLocationChange}
+                      onSelectNearbyDestination={handleDestinationChange}
                     />
 
                     {/* Mobile Expand / Collapse Toggle Bar (visible only on mobile screens < lg) */}
@@ -509,8 +742,27 @@ export default function App() {
                   />
                 </div>
               </div>
-            </div>
+
+              {/* Saved Places & Travel History accessible below Active Route Workspace */}
+              <SavedPlacesAndHistoryPanel
+                savedPlaces={savedPlaces}
+                travelHistory={travelHistory}
+                currentOriginName={startLocation}
+                currentOriginCoords={startCoords}
+                currentDestName={destination}
+                currentDestCoords={destCoords}
+                onSavePlace={handleSavePlace}
+                onUpdatePlace={handleUpdatePlace}
+                onDeletePlace={handleDeletePlace}
+                onSetOrigin={handleStartLocationChange}
+                onSetDestination={handleDestinationChange}
+                onRepeatHistoryTrip={handleRepeatHistoryTrip}
+                onDeleteHistoryItem={handleDeleteHistoryItem}
+                onClearAllHistory={handleClearAllHistory}
+              />
+            </motion.div>
           )}
+          </AnimatePresence>
 
           {/* Travel Mode Selector (Full Width) */}
           <div className="mt-12">
@@ -544,11 +796,13 @@ export default function App() {
 
   if (isApiKeyConfigured) {
     return (
-      <APIProvider apiKey={GOOGLE_MAPS_API_KEY} solutionChannel="GMP_aistudio">
-        {content}
-      </APIProvider>
+      <MotionConfig reducedMotion="user">
+        <APIProvider apiKey={GOOGLE_MAPS_API_KEY} solutionChannel="GMP_aistudio">
+          {content}
+        </APIProvider>
+      </MotionConfig>
     );
   }
 
-  return content;
+  return <MotionConfig reducedMotion="user">{content}</MotionConfig>;
 }

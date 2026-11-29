@@ -1,5 +1,37 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { MapPin, Layers, Navigation, Compass } from 'lucide-react';
+
+const STEPS_DATA = [
+  {
+    num: 1,
+    title: 'Enter Your Locations',
+    desc: 'Enter your starting point and destination. Use Swap to reverse them if needed.',
+    tag: 'Start and destination',
+    Icon: MapPin,
+  },
+  {
+    num: 2,
+    title: 'Choose Your Route',
+    desc: 'Compare available BMTC bus, Namma Metro, walking and combined journey options.',
+    tag: 'Compare travel options',
+    Icon: Layers,
+  },
+  {
+    num: 3,
+    title: 'Follow the Directions',
+    desc: 'Review walking segments, transit stops, boarding points and transfers provided by your selected route.',
+    tag: 'Step-by-step guidance',
+    Icon: Navigation,
+  },
+  {
+    num: 4,
+    title: 'View Your Route',
+    desc: 'Inspect your route on the map. Open Street View or Google Maps when you need additional visual guidance.',
+    tag: 'Map and navigation',
+    Icon: Compass,
+  },
+];
 
 export const HowToUseSection: React.FC = () => {
   return (
@@ -10,7 +42,13 @@ export const HowToUseSection: React.FC = () => {
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
-        <div className="max-w-2xl mb-8">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.25 }}
+          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+          className="max-w-2xl mb-8"
+        >
           <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider block mb-1">
             TRAVEL GUIDE
           </span>
@@ -23,85 +61,36 @@ export const HowToUseSection: React.FC = () => {
           <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
             Enter your locations, compare available travel options, and follow your journey across Bengaluru.
           </p>
-        </div>
+        </motion.div>
 
         {/* 4 Compact Numbered Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {/* Card 1: Enter Your Locations */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-sm flex items-center justify-center mb-3.5">
-                1
+          {STEPS_DATA.map(({ num, title, desc, tag, Icon }, idx) => (
+            <motion.div
+              key={num}
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.34, delay: idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
+              className="nr-card-hover bg-white rounded-2xl border border-slate-200 hover:border-slate-300 hover:shadow-md p-5 shadow-2xs flex flex-col justify-between"
+            >
+              <div>
+                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-sm flex items-center justify-center mb-3.5">
+                  {num}
+                </div>
+                <h3 className="font-bold text-slate-900 text-base mb-1.5">
+                  {title}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {desc}
+                </p>
               </div>
-              <h3 className="font-bold text-slate-900 text-base mb-1.5">
-                Enter Your Locations
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Enter your starting point and destination. Use Swap to reverse them if needed.
-              </p>
-            </div>
-            <div className="mt-5 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span>Start and destination</span>
-            </div>
-          </div>
-
-          {/* Card 2: Choose Your Route */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-sm flex items-center justify-center mb-3.5">
-                2
+              <div className="mt-5 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tag}</span>
               </div>
-              <h3 className="font-bold text-slate-900 text-base mb-1.5">
-                Choose Your Route
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Compare available BMTC bus, Namma Metro, walking and combined journey options.
-              </p>
-            </div>
-            <div className="mt-5 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
-              <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span>Compare travel options</span>
-            </div>
-          </div>
-
-          {/* Card 3: Follow the Directions */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-sm flex items-center justify-center mb-3.5">
-                3
-              </div>
-              <h3 className="font-bold text-slate-900 text-base mb-1.5">
-                Follow the Directions
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Review walking segments, transit stops, boarding points and transfers provided by your selected route.
-              </p>
-            </div>
-            <div className="mt-5 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
-              <Navigation className="w-3.5 h-3.5 shrink-0" />
-              <span>Step-by-step guidance</span>
-            </div>
-          </div>
-
-          {/* Card 4: View Your Route */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-sm flex items-center justify-center mb-3.5">
-                4
-              </div>
-              <h3 className="font-bold text-slate-900 text-base mb-1.5">
-                View Your Route
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Inspect your route on the map. Open Street View or Google Maps when you need additional visual guidance.
-              </p>
-            </div>
-            <div className="mt-5 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
-              <Compass className="w-3.5 h-3.5 shrink-0" />
-              <span>Map and navigation</span>
-            </div>
-          </div>
+            </motion.div>
+          ))}
         </div>
       </div>
     </section>

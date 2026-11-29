@@ -8,6 +8,40 @@ export type StageType =
   | 'WALK_LAST_MILE'
   | 'WALK_DIRECT';
 
+export type PedestrianCrossingType =
+  | 'CROSSWALK'
+  | 'FOOTBRIDGE'
+  | 'UNDERPASS'
+  | 'SIGNALIZED_CROSSING'
+  | 'UNVERIFIED'
+  | 'NONE';
+
+export type WalkingConnectionContext =
+  | 'ORIGIN_TO_STOP'
+  | 'INTERCHANGE_WALK'
+  | 'STOP_TO_DESTINATION'
+  | 'DIRECT_WALK';
+
+export interface PedestrianAdvisory {
+  crossingType: PedestrianCrossingType;
+  crossingVerified: boolean;
+  crossingLabel?: string;
+  crossingLocation?: { lat: number; lng: number };
+  safetyNote: string;
+  connectionContext?: WalkingConnectionContext;
+  connectionLabel?: string;
+  hasSidewalkMention?: boolean;
+}
+
+export interface PedestrianSafetySummary {
+  totalWalkingSteps: number;
+  mappedCrossingsCount: number;
+  footbridgesOrUnderpassesCount: number;
+  unverifiedCrossingsCount: number;
+  safetyNotice: string;
+  connectionLabel?: string;
+}
+
 export interface JourneyStage {
   stageNumber: number;
   stageType: StageType;
@@ -32,6 +66,8 @@ export interface JourneyStage {
   agencyName?: string;
   color?: string;
   textColor?: string;
+  // Safe walking connection metadata
+  pedestrianSafetySummary?: PedestrianSafetySummary;
 }
 
 export interface TransitStop {
@@ -52,6 +88,7 @@ export interface TransitLineInfo {
 
 export interface RouteStep {
   travelMode: 'WALK' | 'TRANSIT';
+  maneuver?: string;
   instructions: string;
   distanceMeters: number;
   distanceText: string;
@@ -60,6 +97,7 @@ export interface RouteStep {
   polyline: string;
   startLocation: { lat: number; lng: number };
   endLocation: { lat: number; lng: number };
+  pedestrianAdvisory?: PedestrianAdvisory;
   transitDetails?: {
     line: TransitLineInfo;
     headsign: string;
@@ -71,6 +109,14 @@ export interface RouteStep {
     arrivalTime?: string;
     arrivalTimeFormatted?: string;
   };
+}
+
+export interface TransitFareInfo {
+  available: boolean;
+  amount?: number;
+  currencyCode?: string;
+  formattedText?: string;
+  note?: string;
 }
 
 export interface JourneyRoute {
@@ -96,6 +142,12 @@ export interface JourneyRoute {
   transferCount: number;
   transitModes: string[];
   transitLines: TransitLineInfo[];
+  startingStopName?: string;
+  destinationStopName?: string;
+  primaryBusNumbers?: string[];
+  fareInfo?: TransitFareInfo;
+  isSmartCombined?: boolean;
+  verificationStatus?: 'VERIFIED_GTFS' | 'COMBINED_VERIFIED_LEGS' | 'PARTIAL';
   isRecommended: boolean;
   recommendationReason?: string;
   comparisonNote?: string;
@@ -103,6 +155,7 @@ export interface JourneyRoute {
   stages?: JourneyStage[];
   overviewPolyline: string;
   warnings?: string[];
+  pedestrianSafetySummary?: PedestrianSafetySummary;
 }
 
 export interface TransitRoutesResponse {
@@ -120,8 +173,10 @@ export interface NearbyTransitStop {
   name: string;
   type: 'METRO' | 'BUS' | 'TRAIN';
   types: string[];
+  primaryTypeDisplayName?: string;
   address: string;
   lat: number;
   lng: number;
   distanceMeters?: number;
+  googleMapsUri?: string;
 }

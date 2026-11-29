@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Map,
   AdvancedMarker,
@@ -37,7 +38,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { LocationCoordinates } from '../types/transit';
-import { JourneyRoute, RouteStep } from '../types/routes';
+import { JourneyRoute, RouteStep, NearbyTransitStop } from '../types/routes';
 import { TransitMapPlaceholder } from './TransitMapPlaceholder';
 import { StreetViewPreview } from './StreetViewPreview';
 import { decodePolyline } from '../utils/polyline';
@@ -64,19 +65,37 @@ interface InteractiveTransitMapProps {
   onToggleNavigation?: () => void;
   activeViewMode?: 'map' | 'streetview';
   onChangeViewMode?: (mode: 'map' | 'streetview') => void;
+  nearbyStops?: NearbyTransitStop[];
+  focusedNearbyStop?: NearbyTransitStop | null;
+  onSelectNearbyOrigin?: (name: string, coords: LocationCoordinates) => void;
+  onSelectNearbyDestination?: (name: string, coords: LocationCoordinates) => void;
   className?: string;
 }
 
 interface TransitMarkerInfo {
   id: string;
-  type: 'origin' | 'destination' | 'board' | 'alight' | 'metro_board' | 'metro_alight' | 'transfer' | 'walk_endpoint' | 'next_turn';
+  type:
+    | 'origin'
+    | 'destination'
+    | 'board'
+    | 'alight'
+    | 'metro_board'
+    | 'metro_alight'
+    | 'transfer'
+    | 'walk_endpoint'
+    | 'pedestrian_crossing'
+    | 'next_turn'
+    | 'nearby_bus'
+    | 'nearby_metro';
   title: string;
   subtitle?: string;
+  safetyNote?: string;
   position: { lat: number; lng: number };
   time?: string;
   agency?: string;
   stepIndex?: number;
   isRelevantToStep?: boolean;
+  distanceMeters?: number;
 }
 
 function renderManeuverIcon(type: ManeuverType, className = 'w-5 h-5') {
@@ -87,6 +106,8 @@ function renderManeuverIcon(type: ManeuverType, className = 'w-5 h-5') {
     case 'turn_right':
     case 'slight_right':
       return <CornerUpRight className={className} />;
+    case 'u_turn':
+      return <RotateCcw className={className} />;
     case 'straight':
       return <ArrowUp className={className} />;
     case 'board_metro':
@@ -95,27 +116,121 @@ function renderManeuverIcon(type: ManeuverType, className = 'w-5 h-5') {
       return <Bus className={className} />;
     case 'arrive':
       return <MapPin className={className} />;
+    case 'cross_road':
+    case 'footbridge':
+    case 'underpass':
+      return <Footprints className={className} />;
     default:
       return <Footprints className={className} />;
   }
 }
 
-// Controller component to draw polylines on the map with active step highlighting and visual dimming
+// Smoothly interpolates between consecutive REAL GPS fixes (never generates or simulates fake positions)
+function useSmoothedCoords(target: LiveLocation | null): { lat: number; lng: number } | null {
+  const [smoothed, setSmoothed] = useState<{ lat: number; lng: number } | null>(
+    target ? { lat: target.lat, lng: target.lng } : null
+  );
+  const currentRef = useRef<{ lat: number; lng: number } | null>(
+    target ? { lat: target.lat, lng: target.lng } : null
+  );
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!target) {
+      currentRef.current = null;
+      setSmoothed(null);
+      return;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const prev = currentRef.current;
+    const distMeters = prev
+      ? calculateDistanceMeters(prev, { lat: target.lat, lng: target.lng })
+      : Infinity;
+
+    // Snap immediately on initial fix, reduced motion, negligible delta, or large jump (>500m)
+    if (!prev || prefersReducedMotion || distMeters < 0.5 || distMeters > 500) {
+      const nextPos = { lat: target.lat, lng: target.lng };
+      currentRef.current = nextPos;
+      setSmoothed(nextPos);
+      return;
+    }
+
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+    }
+
+    const startLat = prev.lat;
+    const startLng = prev.lng;
+    const deltaLat = target.lat - startLat;
+    const deltaLng = target.lng - startLng;
+    const startTime = performance.now();
+    const duration = 450;
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const nextPos = {
+        lat: startLat + deltaLat * eased,
+        lng: startLng + deltaLng * eased,
+      };
+      currentRef.current = nextPos;
+      setSmoothed(nextPos);
+
+      if (progress < 1) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+      }
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [target?.lat, target?.lng]);
+
+  return smoothed;
+}
+
+// Controller component to draw polylines on the map with draw-in animation, active step highlighting, and visual dimming
 function TransitPolylineRenderer({
+  routeId,
   steps,
   overviewPolyline,
   selectedStepIndex,
 }: {
+  routeId?: string;
   steps?: RouteStep[];
   overviewPolyline?: string;
   selectedStepIndex?: number | null;
 }) {
   const map = useMap();
+  const lastDrawnRouteKeyRef = useRef<string>('');
 
   useEffect(() => {
     if (!map) return;
 
     const polylines: google.maps.Polyline[] = [];
+    const animatedTargets: {
+      poly: google.maps.Polyline;
+      fullPath: google.maps.LatLngLiteral[];
+    }[] = [];
+
+    const routeKey = `${routeId || ''}:${overviewPolyline || ''}:${steps?.length || 0}`;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shouldAnimateDrawIn =
+      !prefersReducedMotion && routeKey !== lastDrawnRouteKeyRef.current;
+
+    let rafId: number | null = null;
 
     // If step-by-step polylines exist, render each step
     if (steps && steps.length > 0) {
@@ -142,21 +257,24 @@ function TransitPolylineRenderer({
           ? '#2563eb'
           : '#475569';
 
+        const initialPath = shouldAnimateDrawIn && path.length > 2 ? path.slice(0, 2) : path;
+
         if (hasStepSelection) {
           if (isStepSelected) {
             // CURRENT ACTIVE STEP: Highlighted prominently with glow casing and high-contrast core stroke (Requirement 1, 3 & 4)
             const casingPoly = new google.maps.Polyline({
-              path,
-              strokeColor: '#fde047', // Yellow-amber glow halo matching "Active Step (Focused)"
+              path: initialPath,
+              strokeColor: '#fde047',
               strokeOpacity: 0.9,
               strokeWeight: 14,
               zIndex: 90,
               map,
             });
             polylines.push(casingPoly);
+            if (shouldAnimateDrawIn) animatedTargets.push({ poly: casingPoly, fullPath: path });
 
             const corePoly = new google.maps.Polyline({
-              path,
+              path: initialPath,
               strokeColor: !isTransit ? '#0284c7' : baseColor,
               strokeOpacity: 1.0,
               strokeWeight: 7.5,
@@ -164,20 +282,22 @@ function TransitPolylineRenderer({
               map,
             });
             polylines.push(corePoly);
+            if (shouldAnimateDrawIn) animatedTargets.push({ poly: corePoly, fullPath: path });
           } else if (idx > selectedStepIndex) {
             // REMAINING ROUTE: Displayed with Cyan casing (#0891b2) and inner core in mode color (Requirement 3 & 4)
             const remainingCasing = new google.maps.Polyline({
-              path,
-              strokeColor: '#0891b2', // Accessible Vivid Cyan
+              path: initialPath,
+              strokeColor: '#0891b2',
               strokeOpacity: 0.85,
               strokeWeight: 6,
               zIndex: 30,
               map,
             });
             polylines.push(remainingCasing);
+            if (shouldAnimateDrawIn) animatedTargets.push({ poly: remainingCasing, fullPath: path });
 
             const remainingCore = new google.maps.Polyline({
-              path,
+              path: initialPath,
               strokeColor: baseColor,
               strokeOpacity: 0.95,
               strokeWeight: 3.5,
@@ -185,10 +305,11 @@ function TransitPolylineRenderer({
               map,
             });
             polylines.push(remainingCore);
+            if (shouldAnimateDrawIn) animatedTargets.push({ poly: remainingCore, fullPath: path });
           } else {
             // PRECEDING / COMPLETED STEPS: Visually dimmed (Requirement 3 & 4)
             const dimmedPoly = new google.maps.Polyline({
-              path,
+              path: initialPath,
               strokeColor: '#94a3b8',
               strokeOpacity: 0.35,
               strokeWeight: 3.5,
@@ -196,11 +317,12 @@ function TransitPolylineRenderer({
               map,
             });
             polylines.push(dimmedPoly);
+            if (shouldAnimateDrawIn) animatedTargets.push({ poly: dimmedPoly, fullPath: path });
           }
         } else {
           // FULL ROUTE OVERVIEW (no step selected): Render all sections with clear distinction
           const poly = new google.maps.Polyline({
-            path,
+            path: initialPath,
             strokeColor: baseColor,
             strokeOpacity: isTransit ? 0.95 : 0.8,
             strokeWeight: isTransit ? 6 : 4,
@@ -208,14 +330,16 @@ function TransitPolylineRenderer({
             map,
           });
           polylines.push(poly);
+          if (shouldAnimateDrawIn) animatedTargets.push({ poly, fullPath: path });
         }
       });
     } else if (overviewPolyline) {
       // Fallback to overview polyline if individual step polylines are not present
       const path = decodePolyline(overviewPolyline);
       if (path.length > 0) {
+        const initialPath = shouldAnimateDrawIn && path.length > 2 ? path.slice(0, 2) : path;
         const poly = new google.maps.Polyline({
-          path,
+          path: initialPath,
           strokeColor: '#059669',
           strokeOpacity: 0.85,
           strokeWeight: 6,
@@ -223,13 +347,39 @@ function TransitPolylineRenderer({
           map,
         });
         polylines.push(poly);
+        if (shouldAnimateDrawIn) animatedTargets.push({ poly, fullPath: path });
       }
     }
 
+    if (shouldAnimateDrawIn && animatedTargets.length > 0) {
+      const startTime = performance.now();
+      const duration = 420;
+      const animateDraw = (now: number) => {
+        const progress = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        animatedTargets.forEach(({ poly, fullPath }) => {
+          const count = Math.max(2, Math.round(fullPath.length * eased));
+          poly.setPath(fullPath.slice(0, count));
+        });
+        if (progress < 1) {
+          rafId = requestAnimationFrame(animateDraw);
+        } else {
+          lastDrawnRouteKeyRef.current = routeKey;
+          rafId = null;
+        }
+      };
+      rafId = requestAnimationFrame(animateDraw);
+    } else {
+      lastDrawnRouteKeyRef.current = routeKey;
+    }
+
     return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
       polylines.forEach((p) => p.setMap(null));
     };
-  }, [map, steps, overviewPolyline, selectedStepIndex]);
+  }, [map, routeId, steps, overviewPolyline, selectedStepIndex]);
 
   return null;
 }
@@ -246,6 +396,9 @@ function MapBoundsController({
   userLocation,
   autoRecenter,
   onUserDrag,
+  focusedNearbyStop,
+  nearbyStopsCount,
+  nearbyStops,
 }: {
   originCoords?: LocationCoordinates;
   destinationCoords?: LocationCoordinates;
@@ -257,8 +410,18 @@ function MapBoundsController({
   userLocation?: { lat: number; lng: number } | null;
   autoRecenter?: boolean;
   onUserDrag?: () => void;
+  focusedNearbyStop?: NearbyTransitStop | null;
+  nearbyStopsCount?: number;
+  nearbyStops?: NearbyTransitStop[];
 }) {
   const map = useMap();
+
+  // Pan to focused nearby stop when clicked from explorer
+  useEffect(() => {
+    if (!map || !focusedNearbyStop) return;
+    map.panTo({ lat: focusedNearbyStop.lat, lng: focusedNearbyStop.lng });
+    map.setZoom(16);
+  }, [map, focusedNearbyStop]);
 
   // Listen for user pan/drag interaction to disable auto-recenter
   useEffect(() => {
@@ -330,12 +493,38 @@ function MapBoundsController({
       }
     }
 
-    // 2. Otherwise, fit the complete selected journey visible at once (Requirement 1 & 9)
-    if (routePolyline) {
-      const path = decodePolyline(routePolyline);
-      if (path.length > 0) {
-        const bounds = new google.maps.LatLngBounds();
-        path.forEach((pt) => bounds.extend(pt));
+    // 2. Otherwise, fit the complete selected journey visible at once across all steps & overview
+    if ((steps && steps.length > 0) || routePolyline) {
+      const bounds = new google.maps.LatLngBounds();
+      let hasPoints = false;
+
+      if (steps && steps.length > 0) {
+        steps.forEach((st) => {
+          if (st.polyline) {
+            decodePolyline(st.polyline).forEach((pt) => {
+              bounds.extend(pt);
+              hasPoints = true;
+            });
+          }
+          if (st.startLocation?.lat && st.startLocation?.lng) {
+            bounds.extend(st.startLocation);
+            hasPoints = true;
+          }
+          if (st.endLocation?.lat && st.endLocation?.lng) {
+            bounds.extend(st.endLocation);
+            hasPoints = true;
+          }
+        });
+      }
+
+      if (!hasPoints && routePolyline) {
+        decodePolyline(routePolyline).forEach((pt) => {
+          bounds.extend(pt);
+          hasPoints = true;
+        });
+      }
+
+      if (hasPoints) {
         if (originCoords) bounds.extend(originCoords);
         if (destinationCoords) bounds.extend(destinationCoords);
         map.fitBounds(bounds, { top: 60, right: 60, bottom: 60, left: 60 });
@@ -343,7 +532,7 @@ function MapBoundsController({
       }
     }
 
-    // 3. Fallback when no polyline yet: fit origin and destination markers
+    // 3. Fallback when no route yet: fit origin, destination, or nearby stops
     if (originCoords && destinationCoords) {
       const bounds = new google.maps.LatLngBounds();
       bounds.extend(originCoords);
@@ -355,6 +544,10 @@ function MapBoundsController({
     } else if (destinationCoords) {
       map.panTo(destinationCoords);
       map.setZoom(14);
+    } else if (nearbyStops && nearbyStops.length > 0) {
+      const bounds = new google.maps.LatLngBounds();
+      nearbyStops.slice(0, 10).forEach((s) => bounds.extend({ lat: s.lat, lng: s.lng }));
+      map.fitBounds(bounds, { top: 55, right: 55, bottom: 55, left: 55 });
     }
   }, [
     map,
@@ -367,6 +560,8 @@ function MapBoundsController({
     isNavigating,
     userLocation,
     autoRecenter,
+    nearbyStopsCount,
+    nearbyStops,
   ]);
 
   return null;
@@ -385,6 +580,10 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
   onToggleNavigation,
   activeViewMode,
   onChangeViewMode,
+  nearbyStops = [],
+  focusedNearbyStop = null,
+  onSelectNearbyOrigin,
+  onSelectNearbyDestination,
   className = '',
 }) => {
   // Local view mode state with external sync
@@ -491,29 +690,46 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             stepIndex: sIdx,
             isRelevantToStep: !hasSelection || isThisStepSelected,
           });
-        } else if (step.travelMode === 'WALK' && hasSelection && effectiveStepIndex === sIdx) {
-          // For walking transfer steps: show walking connection endpoints
-          if (step.startLocation) {
+        } else if (step.travelMode === 'WALK') {
+          // Show verified mapped pedestrian crossing / footbridge / underpass markers whenever reliable location data exists
+          const adv = step.pedestrianAdvisory;
+          if (adv?.crossingVerified && adv.crossingLocation?.lat && adv.crossingLocation?.lng) {
             list.push({
-              id: `walk-start-${sIdx}`,
-              type: 'walk_endpoint',
-              title: sIdx === 0 ? 'Start Walking from Origin' : 'Transfer Walking Connection',
+              id: `crossing-${sIdx}`,
+              type: 'pedestrian_crossing',
+              title: adv.crossingLabel || 'Mapped Pedestrian Crossing',
               subtitle: step.instructions,
-              position: step.startLocation,
+              safetyNote: adv.safetyNote,
+              position: adv.crossingLocation,
               stepIndex: sIdx,
-              isRelevantToStep: true,
+              isRelevantToStep: !hasSelection || effectiveStepIndex === sIdx,
             });
           }
-          if (step.endLocation) {
-            list.push({
-              id: `walk-end-${sIdx}`,
-              type: 'walk_endpoint',
-              title: sIdx === steps.length - 1 ? 'Walk to Destination' : 'Walk to Next Transit Boarding Stop',
-              subtitle: step.instructions,
-              position: step.endLocation,
-              stepIndex: sIdx,
-              isRelevantToStep: true,
-            });
+
+          if (hasSelection && effectiveStepIndex === sIdx) {
+            // For walking transfer steps: show walking connection endpoints
+            if (step.startLocation) {
+              list.push({
+                id: `walk-start-${sIdx}`,
+                type: 'walk_endpoint',
+                title: sIdx === 0 ? 'Start Walking from Origin' : adv?.connectionLabel || 'Transfer Walking Connection',
+                subtitle: step.instructions,
+                position: step.startLocation,
+                stepIndex: sIdx,
+                isRelevantToStep: true,
+              });
+            }
+            if (step.endLocation) {
+              list.push({
+                id: `walk-end-${sIdx}`,
+                type: 'walk_endpoint',
+                title: sIdx === steps.length - 1 ? 'Walk to Destination' : 'Walk to Next Transit Boarding Stop',
+                subtitle: step.instructions,
+                position: step.endLocation,
+                stepIndex: sIdx,
+                isRelevantToStep: true,
+              });
+            }
           }
         }
       });
@@ -630,21 +846,27 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
     }
   }, [isNavigating, tracking.trackingStatus, tracking]);
 
-  // Derived user location for markers and calculation
+  // Derived user location for markers and calculation, plus smoothed coordinate interpolation between real GPS fixes
   const userLocation = tracking.userLocation;
+  const smoothedUserLocation = useSmoothedCoords(userLocation);
 
   // Calculate current maneuver, next maneuver, and remaining trip stats strictly from real route geometry (Requirement 7 & 8)
-  const currentManeuver = currentStep
-    ? parseStepManeuver(currentStep, effectiveStepIndex || 0, totalSteps, userLocation)
-    : null;
-
   const nextStep =
     effectiveStepIndex !== null && effectiveStepIndex < totalSteps - 1
       ? steps[effectiveStepIndex + 1]
       : null;
 
+  const afterNextStep =
+    effectiveStepIndex !== null && effectiveStepIndex + 1 < totalSteps - 1
+      ? steps[effectiveStepIndex + 2]
+      : null;
+
+  const currentManeuver = currentStep
+    ? parseStepManeuver(currentStep, effectiveStepIndex || 0, totalSteps, userLocation, nextStep)
+    : null;
+
   const nextManeuver = nextStep
-    ? parseStepManeuver(nextStep, (effectiveStepIndex || 0) + 1, totalSteps, userLocation)
+    ? parseStepManeuver(nextStep, (effectiveStepIndex || 0) + 1, totalSteps, userLocation, afterNextStep)
     : null;
 
   const remainingStats = useMemo(() => {
@@ -772,7 +994,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('map')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md transition-all cursor-pointer ${
+              className={`nr-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-md cursor-pointer ${
                 viewMode === 'map'
                   ? 'bg-white text-slate-900 shadow-2xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -785,7 +1007,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('streetview')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md transition-all cursor-pointer ${
+              className={`nr-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-md cursor-pointer ${
                 viewMode === 'streetview'
                   ? 'bg-white text-slate-900 shadow-2xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -801,7 +1023,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             <button
               type="button"
               onClick={handleEndJourney}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg shadow-2xs transition-colors active:scale-[0.98] cursor-pointer"
+              className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg shadow-2xs cursor-pointer"
             >
               <RotateCcw className="w-3 h-3 text-red-600" />
               <span>End Journey</span>
@@ -810,7 +1032,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             <button
               type="button"
               onClick={handleStartJourney}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs transition-colors active:scale-[0.98] cursor-pointer"
+              className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer"
             >
               <Play className="w-3 h-3 fill-white" />
               <span className="hidden sm:inline">Start Journey</span>
@@ -820,7 +1042,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
               <button
                 type="button"
                 onClick={handleStartJourney}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs transition-colors active:scale-[0.98] cursor-pointer"
+                className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer"
               >
                 <Play className="w-3 h-3 fill-white" />
                 <span className="hidden sm:inline">Start Journey</span>
@@ -828,7 +1050,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
               <button
                 type="button"
                 onClick={handleResetToFullRoute}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                className="nr-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg shadow-2xs cursor-pointer"
                 title="Show entire route on map"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
@@ -842,7 +1064,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             href={googleMapsDirectionsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 shadow-2xs transition-colors cursor-pointer"
+            className="nr-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 shadow-2xs cursor-pointer"
             title="Open directions in Google Maps"
           >
             <ExternalLink className="w-3.5 h-3.5 text-emerald-600" />
@@ -874,35 +1096,44 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
         /* Interactive Google Map Panel */
         <div className="relative flex-1 flex flex-col">
           {/* Unobtrusive Next-Turn Instruction Bar (Requirement 6) */}
-          {selectedRoute && isStepFocused && currentStep && currentManeuver && (
-            <div className="bg-slate-900 text-white px-3.5 py-2 border-b border-slate-800 flex items-center justify-between gap-3 z-10 relative">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
-                  {renderManeuverIcon(currentManeuver.type, 'w-4 h-4 stroke-[2.5]')}
+          <AnimatePresence mode="wait">
+            {selectedRoute && isStepFocused && currentStep && currentManeuver && (
+              <motion.div
+                key={`turnbar-${effectiveStepIndex}`}
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="bg-slate-900 text-white px-3.5 py-2 border-b border-slate-800 flex items-center justify-between gap-3 z-10 relative"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
+                    {renderManeuverIcon(currentManeuver.type, 'w-4 h-4 stroke-[2.5]')}
+                  </div>
+                  <div className="min-w-0 flex items-center gap-2 truncate">
+                    <span className="text-xs font-bold text-white shrink-0">
+                      {currentManeuver.distanceToTurnText
+                        ? `${currentManeuver.actionTitle} in ${currentManeuver.distanceToTurnText}`
+                        : currentManeuver.actionTitle}
+                    </span>
+                    <span className="text-slate-600 text-xs hidden sm:inline">·</span>
+                    <span className="text-xs text-slate-300 font-medium truncate hidden sm:inline">
+                      {currentStep.instructions}
+                    </span>
+                  </div>
                 </div>
-                <div className="min-w-0 flex items-center gap-2 truncate">
-                  <span className="text-xs font-bold text-white shrink-0">
-                    {currentManeuver.distanceToTurnText
-                      ? `${currentManeuver.actionTitle} in ${currentManeuver.distanceToTurnText}`
-                      : currentManeuver.actionTitle}
-                  </span>
-                  <span className="text-slate-600 text-xs hidden sm:inline">·</span>
-                  <span className="text-xs text-slate-300 font-medium truncate hidden sm:inline">
-                    {currentStep.instructions}
-                  </span>
-                </div>
-              </div>
 
-              {nextManeuver && (
-                <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-400 shrink-0">
-                  <span className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-wide bg-slate-800 px-1.5 py-0.5 rounded">
-                    Then
-                  </span>
-                  <span className="truncate max-w-[220px]">{nextManeuver.actionTitle}</span>
-                </div>
-              )}
-            </div>
-          )}
+                {nextManeuver && (
+                  <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-400 shrink-0">
+                    <span className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-wide bg-slate-800 px-1.5 py-0.5 rounded">
+                      Then
+                    </span>
+                    <span className="truncate max-w-[220px]">{nextManeuver.actionTitle}</span>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Map Canvas (Large and easy to understand per Requirement 10) */}
           <div className="relative w-full h-[400px] sm:h-[480px] lg:h-[580px] xl:h-[620px] bg-slate-100">
@@ -927,29 +1158,74 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 userLocation={tracking.userLocation}
                 autoRecenter={tracking.autoRecenter}
                 onUserDrag={() => tracking.setAutoRecenter(false)}
+                focusedNearbyStop={focusedNearbyStop}
+                nearbyStopsCount={nearbyStops.length}
+                nearbyStops={nearbyStops}
               />
 
-              {/* Transit & Walking Polyline Renderer with Highlighting & Dimming (Requirements 2, 4, 5, 6, 7) */}
+              {/* Transit & Walking Polyline Renderer with Draw-in Animation, Highlighting & Dimming */}
               <TransitPolylineRenderer
+                routeId={selectedRoute?.id}
                 steps={selectedRoute?.steps}
                 overviewPolyline={selectedRoute?.overviewPolyline}
                 selectedStepIndex={effectiveStepIndex}
               />
+
+              {/* Nearby Discovered BMTC Bus Stops & Namma Metro Stations (Feature 1) */}
+              {nearbyStops.map((stop) => {
+                const isMetroStop = stop.type === 'METRO';
+                const isFocusedStop = focusedNearbyStop?.id === stop.id;
+                return (
+                  <AdvancedMarker
+                    key={`nearby-${stop.id}`}
+                    position={{ lat: stop.lat, lng: stop.lng }}
+                    title={`${stop.name} (${isMetroStop ? 'Namma Metro Station' : 'BMTC Bus Stop'})`}
+                    zIndex={isFocusedStop ? 200 : 12}
+                    onClick={() =>
+                      setActiveMarkerInfo({
+                        id: `nearby-${stop.id}`,
+                        type: isMetroStop ? 'nearby_metro' : 'nearby_bus',
+                        title: stop.name,
+                        subtitle: stop.address || (isMetroStop ? 'Namma Metro Station' : 'BMTC Bus Stop'),
+                        position: { lat: stop.lat, lng: stop.lng },
+                        distanceMeters: stop.distanceMeters,
+                      })
+                    }
+                  >
+                    <div className="nr-marker-enter">
+                      <Pin
+                        background={isMetroStop ? '#7e22ce' : '#0284c7'}
+                        borderColor={isFocusedStop ? '#fde047' : '#ffffff'}
+                        glyphColor="#ffffff"
+                        scale={isFocusedStop ? 1.15 : 0.78}
+                      />
+                    </div>
+                  </AdvancedMarker>
+                );
+              })}
 
               {/* Render Transit Markers: Origin, Destination, Boarding, Alighting, Next Turn, Metro Stations (Requirements 3-8) */}
               {transitMarkers.map((marker) => {
                 const isOrigin = marker.type === 'origin';
                 const isDest = marker.type === 'destination';
                 const isNextTurn = marker.type === 'next_turn';
+                const isCrossing = marker.type === 'pedestrian_crossing';
                 const isMetro = marker.type === 'metro_board' || marker.type === 'metro_alight';
                 const isBoard = marker.type === 'board' || marker.type === 'metro_board';
                 const isTransfer = marker.type === 'transfer' || marker.type === 'walk_endpoint';
                 const isRelevant = marker.isRelevantToStep !== false;
+                const isArmedGetDownTarget =
+                  tracking.getDownAlert.enabled &&
+                  tracking.getDownAlert.targetStopName &&
+                  marker.title === tracking.getDownAlert.targetStopName &&
+                  (marker.type === 'alight' || marker.type === 'metro_alight');
 
                 const bg = isOrigin
                   ? '#059669' // Green
                   : isDest
                   ? '#dc2626' // Red
+                  : isCrossing
+                  ? '#0d9488' // Teal for Mapped Pedestrian Crossing / Footbridge / Underpass
                   : isNextTurn
                   ? '#ea580c' // Vibrant Orange for Next Turn
                   : isMetro
@@ -967,39 +1243,56 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                     title={marker.title}
                     onClick={() => setActiveMarkerInfo(marker)}
                   >
-                    <Pin
-                      background={bg}
-                      borderColor={isNextTurn ? '#fde047' : isRelevant && isStepFocused ? '#fef08a' : '#ffffff'}
-                      glyphColor="#ffffff"
-                      scale={
-                        isNextTurn
-                          ? 1.25
-                          : isRelevant && isStepFocused
-                          ? 1.2
-                          : isStepFocused
-                          ? 0.7
-                          : isOrigin || isDest
-                          ? 1.05
-                          : 0.85
-                      }
-                    />
+                    <div className="nr-marker-enter">
+                      <Pin
+                        background={bg}
+                        borderColor={
+                          isArmedGetDownTarget
+                            ? '#10b981'
+                            : isNextTurn
+                            ? '#fde047'
+                            : isRelevant && isStepFocused
+                            ? '#fef08a'
+                            : '#ffffff'
+                        }
+                        glyphColor="#ffffff"
+                        scale={
+                          isArmedGetDownTarget
+                            ? 1.3
+                            : isNextTurn
+                            ? 1.25
+                            : isRelevant && isStepFocused
+                            ? 1.2
+                            : isStepFocused
+                            ? 0.7
+                            : isOrigin || isDest
+                            ? 1.05
+                            : 0.85
+                        }
+                      />
+                    </div>
                   </AdvancedMarker>
                 );
               })}
 
-              {/* Real-time User Location Marker (Google Maps pulsing blue dot with accuracy halo & heading) */}
-              {tracking.userLocation && (
+              {/* Real-time User Location Marker (Smoothed between consecutive real GPS fixes with subtle pulsing halo) */}
+              {tracking.userLocation && (smoothedUserLocation || tracking.userLocation) && (
                 <AdvancedMarker
-                  position={{ lat: tracking.userLocation.lat, lng: tracking.userLocation.lng }}
+                  position={
+                    smoothedUserLocation || {
+                      lat: tracking.userLocation.lat,
+                      lng: tracking.userLocation.lng,
+                    }
+                  }
                   title={`Your Live Position (±${tracking.userLocation.accuracy}m accuracy)`}
                   zIndex={999}
                 >
                   <div className="relative flex items-center justify-center -translate-x-1/2 -translate-y-1/2">
-                    <div className="w-10 h-10 rounded-full bg-blue-500/25 animate-ping absolute" />
-                    <div className="w-8 h-8 rounded-full bg-blue-400/20 border border-blue-400/40 absolute" />
+                    <div className="w-11 h-11 rounded-full bg-blue-500/30 nr-gps-ripple absolute pointer-events-none" />
+                    <div className="w-7 h-7 rounded-full bg-blue-400/20 border border-blue-400/45 absolute pointer-events-none" />
                     {tracking.userLocation.heading !== null && (
                       <div
-                        className="absolute w-6 h-6 flex items-center justify-center pointer-events-none"
+                        className="absolute w-6 h-6 flex items-center justify-center pointer-events-none transition-transform duration-300"
                         style={{
                           transform: `rotate(${tracking.userLocation.heading}deg)`,
                           transformOrigin: 'center center',
@@ -1027,10 +1320,16 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                         ? 'Destination'
                         : activeMarkerInfo.type === 'next_turn'
                         ? 'Next Turn / Action Point'
+                        : activeMarkerInfo.type === 'nearby_metro'
+                        ? 'Nearby Namma Metro Station'
+                        : activeMarkerInfo.type === 'nearby_bus'
+                        ? 'Nearby BMTC Bus Stop'
                         : activeMarkerInfo.type.startsWith('metro')
                         ? 'Namma Metro Station'
                         : activeMarkerInfo.type === 'transfer'
                         ? 'Transfer Connection Point'
+                        : activeMarkerInfo.type === 'pedestrian_crossing'
+                        ? 'Mapped Pedestrian Crossing'
                         : activeMarkerInfo.type === 'board'
                         ? 'BMTC Boarding Stop'
                         : activeMarkerInfo.type === 'alight'
@@ -1040,9 +1339,22 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                     <h4 className="text-sm font-bold text-slate-900 mt-0.5">
                       {activeMarkerInfo.title}
                     </h4>
+                    {activeMarkerInfo.distanceMeters !== undefined && (
+                      <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                        Distance:{' '}
+                        {activeMarkerInfo.distanceMeters < 1000
+                          ? `${activeMarkerInfo.distanceMeters} m`
+                          : `${(activeMarkerInfo.distanceMeters / 1000).toFixed(1)} km`}
+                      </p>
+                    )}
                     {activeMarkerInfo.subtitle && (
                       <p className="text-xs text-slate-600 mt-1 leading-snug">
                         {activeMarkerInfo.subtitle}
+                      </p>
+                    )}
+                    {activeMarkerInfo.safetyNote && (
+                      <p className="text-[11px] text-teal-800 bg-teal-50 border border-teal-200 rounded px-2 py-1 mt-1.5 leading-snug">
+                        {activeMarkerInfo.safetyNote}
                       </p>
                     )}
                     {activeMarkerInfo.time && (
@@ -1050,7 +1362,35 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                         Scheduled time: <strong>{activeMarkerInfo.time}</strong>
                       </p>
                     )}
-                    <div className="mt-2.5 flex items-center gap-1.5">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      {(activeMarkerInfo.type === 'nearby_bus' || activeMarkerInfo.type === 'nearby_metro') && (
+                        <>
+                          {onSelectNearbyOrigin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectNearbyOrigin(activeMarkerInfo.title, activeMarkerInfo.position);
+                                setActiveMarkerInfo(null);
+                              }}
+                              className="py-1 px-2 text-xs font-semibold bg-emerald-600 text-white rounded hover:bg-emerald-700 transition-colors cursor-pointer"
+                            >
+                              + Set Origin
+                            </button>
+                          )}
+                          {onSelectNearbyDestination && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectNearbyDestination(activeMarkerInfo.title, activeMarkerInfo.position);
+                                setActiveMarkerInfo(null);
+                              }}
+                              className="py-1 px-2 text-xs font-semibold bg-red-600 text-white rounded hover:bg-red-700 transition-colors cursor-pointer"
+                            >
+                              + Set Dest
+                            </button>
+                          )}
+                        </>
+                      )}
                       {activeMarkerInfo.stepIndex !== undefined && onSelectStepIndex && (
                         <button
                           type="button"
@@ -1058,7 +1398,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                             onSelectStepIndex(activeMarkerInfo.stepIndex ?? null);
                             setActiveMarkerInfo(null);
                           }}
-                          className="flex-1 py-1 text-xs font-semibold bg-emerald-600 text-white rounded hover:bg-emerald-700 transition-colors"
+                          className="flex-1 py-1 px-2 text-xs font-semibold bg-emerald-600 text-white rounded hover:bg-emerald-700 transition-colors cursor-pointer"
                         >
                           Focus on Map
                         </button>
@@ -1072,7 +1412,7 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                           setViewMode('streetview');
                           setActiveMarkerInfo(null);
                         }}
-                        className="py-1 px-2 text-xs font-semibold bg-slate-900 text-white rounded hover:bg-slate-800 transition-colors flex items-center gap-1"
+                        className="py-1 px-2 text-xs font-semibold bg-slate-900 text-white rounded hover:bg-slate-800 transition-colors flex items-center gap-1 cursor-pointer"
                         title="Open Street View at this stop"
                       >
                         <Camera className="w-3 h-3" />
@@ -1257,36 +1597,58 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
             </div>
 
             {/* Floating Recenter Map Button (when user panned/dragged map during active navigation) */}
-            {isNavigating && tracking.userLocation && !tracking.autoRecenter && (
-              <div className="absolute top-3 right-3 z-20">
-                <button
-                  type="button"
-                  onClick={tracking.recenter}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900/90 hover:bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg backdrop-blur-xs border border-slate-700 active:scale-95 transition-all cursor-pointer"
+            <AnimatePresence>
+              {isNavigating && tracking.userLocation && !tracking.autoRecenter && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.92, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.92, y: -6 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute top-3 right-3 z-20"
                 >
-                  <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Recenter Map</span>
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={tracking.recenter}
+                    className="nr-btn inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900/90 hover:bg-slate-900 text-white text-xs font-bold rounded-xl shadow-lg backdrop-blur-xs border border-slate-700 cursor-pointer"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Recenter Map</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Off-Route Alert Banner */}
-            {isNavigating && tracking.offRouteInfo.isOffRoute && (
-              <div className="absolute top-3 left-3 right-3 sm:left-auto sm:right-3 z-20 max-w-sm">
-                <div className="bg-amber-500/95 text-slate-950 px-3.5 py-2.5 rounded-xl shadow-lg border border-amber-300 flex items-start gap-2.5 backdrop-blur-xs">
-                  <AlertTriangle className="w-4 h-4 text-slate-950 shrink-0 mt-0.5" />
-                  <div className="text-xs">
-                    <p className="font-bold">Off-Route Detected (~{tracking.offRouteInfo.distanceMeters}m away)</p>
-                    <p className="text-[11px] text-slate-900/90 mt-0.5">
-                      You are deviating from the planned transit corridor. Check your heading or head back to the nearest stop.
-                    </p>
+            <AnimatePresence>
+              {isNavigating && tracking.offRouteInfo.isOffRoute && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute top-3 left-3 right-3 sm:left-auto sm:right-3 z-20 max-w-sm"
+                >
+                  <div className="bg-amber-500/95 text-slate-950 px-3.5 py-2.5 rounded-xl shadow-lg border border-amber-300 flex items-start gap-2.5 backdrop-blur-xs">
+                    <AlertTriangle className="w-4 h-4 text-slate-950 shrink-0 mt-0.5" />
+                    <div className="text-xs">
+                      <p className="font-bold">
+                        {tracking.offRouteInfo.isWalkingOffRoute
+                          ? `Walking Off-Route (~${tracking.offRouteInfo.distanceMeters}m away)`
+                          : `Off-Route Detected (~${tracking.offRouteInfo.distanceMeters}m away)`}
+                      </p>
+                      <p className="text-[11px] text-slate-900/90 mt-0.5">
+                        {tracking.offRouteInfo.isWalkingOffRoute
+                          ? 'You appear to be moving away from the selected pedestrian route. Check local footpaths and rejoin the planned path safely.'
+                          : 'You are deviating from the planned transit corridor. Check your heading or head back to the nearest stop.'}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          {/* Live Navigation Guidance Panel (Google Maps-like bottom panel) */}
+          {/* Live Navigation Guidance Panel (Google Maps-like bottom panel + Get-Down Alerts) */}
           {isNavigating && selectedRoute && (
             <div className="border-t border-slate-200">
               <BottomNavigationPanel
@@ -1305,6 +1667,17 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 offRouteInfo={tracking.offRouteInfo}
                 transportNotice={tracking.transportNotice}
                 transportMode={activeSegmentMode}
+                voiceSupported={tracking.voiceSupported}
+                voiceEnabled={tracking.voiceEnabled}
+                onToggleVoice={tracking.toggleVoiceGuidance}
+                onSpeakCurrentStep={tracking.speakCurrentStep}
+                getDownCandidates={tracking.getDownCandidates}
+                getDownAlert={tracking.getDownAlert}
+                onEnableGetDownAlert={tracking.enableGetDownAlert}
+                onDisableGetDownAlert={tracking.disableGetDownAlert}
+                onSelectGetDownStop={tracking.selectGetDownStop}
+                onChangeGetDownThreshold={tracking.setGetDownThreshold}
+                onDismissGetDownBanner={tracking.dismissGetDownBanner}
                 onPause={tracking.pauseTracking}
                 onResume={tracking.resumeTracking}
                 onEndJourney={handleEndJourney}
@@ -1343,6 +1716,12 @@ export const InteractiveTransitMap: React.FC<InteractiveTransitMapProps> = ({
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                 Transfer Point
               </span>
+              {transitMarkers.some((m) => m.type === 'pedestrian_crossing') && (
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                  <span className="w-2.5 h-2.5 rounded-full bg-teal-600" />
+                  Mapped Crossing
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">

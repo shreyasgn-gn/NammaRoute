@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Compass,
   Footprints,
@@ -25,6 +26,8 @@ import {
   Navigation as NavigationIcon,
   AlertTriangle,
   Camera,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { JourneyRoute, RouteStep } from '../types/routes';
 import {
@@ -33,6 +36,11 @@ import {
   ManeuverType,
 } from '../utils/navigationGuidance';
 import { getVerifiedStepMode } from '../utils/transitStages';
+import {
+  isVoiceGuidanceSupported,
+  speakNavigationMessage,
+  stopVoiceGuidance,
+} from '../utils/voiceGuidance';
 
 interface NavigationGuidancePanelProps {
   route: JourneyRoute;
@@ -53,6 +61,8 @@ function renderManeuverIcon(type: ManeuverType, className = 'w-5 h-5') {
     case 'turn_right':
     case 'slight_right':
       return <CornerUpRight className={className} />;
+    case 'u_turn':
+      return <RotateCcw className={className} />;
     case 'straight':
       return <ArrowUp className={className} />;
     case 'board_metro':
@@ -61,6 +71,10 @@ function renderManeuverIcon(type: ManeuverType, className = 'w-5 h-5') {
       return <Bus className={className} />;
     case 'arrive':
       return <MapPin className={className} />;
+    case 'cross_road':
+    case 'footbridge':
+    case 'underpass':
+      return <Footprints className={className} />;
     default:
       return <Footprints className={className} />;
   }
@@ -85,14 +99,17 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'tracking' | 'denied' | 'unavailable'>('idle');
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(false);
+  const voiceSupported = isVoiceGuidanceSupported();
   const watchIdRef = React.useRef<number | null>(null);
 
-  // Clean up watcher on unmount
+  // Clean up watcher & speech synthesis on unmount
   useEffect(() => {
     return () => {
       if (watchIdRef.current !== null) {
         navigator.geolocation.clearWatch(watchIdRef.current);
       }
+      stopVoiceGuidance();
     };
   }, []);
 
@@ -142,9 +159,10 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
 
   if (!currentStep) return null;
 
-  const maneuver = parseStepManeuver(currentStep, currentStepIndex, totalSteps, userCoords);
+  const afterNextStep: RouteStep | undefined = steps[currentStepIndex + 2];
+  const maneuver = parseStepManeuver(currentStep, currentStepIndex, totalSteps, userCoords, nextStep);
   const nextManeuver = nextStep
-    ? parseStepManeuver(nextStep, currentStepIndex + 1, totalSteps, userCoords)
+    ? parseStepManeuver(nextStep, currentStepIndex + 1, totalSteps, userCoords, afterNextStep)
     : null;
 
   const remainingStats = calculateRemainingRouteStats(steps, currentStepIndex, userCoords);
@@ -153,6 +171,24 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
   const verifiedStepMode = getVerifiedStepMode(currentStep);
   const isMetro = isTransit && verifiedStepMode === 'METRO';
   const progressPercent = Math.round(((currentStepIndex + 1) / totalSteps) * 100);
+
+  const handleToggleVoice = () => {
+    setVoiceEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        stopVoiceGuidance();
+      } else {
+        speakNavigationMessage(maneuver.voiceText, `panel:${route.id}:${currentStepIndex}`);
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (voiceEnabled && maneuver.voiceText) {
+      speakNavigationMessage(maneuver.voiceText, `panel:${route.id}:${currentStepIndex}`);
+    }
+  }, [voiceEnabled, route.id, currentStepIndex, maneuver.voiceText]);
 
   const handlePrev = () => {
     if (currentStepIndex > 0) {
@@ -178,12 +214,28 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           <span className="text-[11px] text-slate-400">· Step {currentStepIndex + 1} of {totalSteps}</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {voiceSupported && (
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              className={`nr-btn inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer ${
+                voiceEnabled
+                  ? 'bg-emerald-900/80 text-emerald-300 border-emerald-600'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+              }`}
+              title={voiceEnabled ? 'Mute voice guidance' : 'Enable voice walking instructions'}
+            >
+              {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{voiceEnabled ? 'Voice On' : 'Voice'}</span>
+            </button>
+          )}
+
           {onOpenStreetView && (
             <button
               type="button"
               onClick={onOpenStreetView}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-400 rounded-lg transition-colors border border-slate-700 cursor-pointer"
+              className="nr-btn inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-400 rounded-lg border border-slate-700 cursor-pointer"
               title="View Street View panorama"
             >
               <Camera className="w-3.5 h-3.5" />
@@ -194,7 +246,7 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           <button
             type="button"
             onClick={onOpenGoogleMaps}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg transition-colors border border-slate-700 cursor-pointer"
+            className="nr-btn inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg border border-slate-700 cursor-pointer"
             title="Open in Google Maps application"
           >
             <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
@@ -204,7 +256,7 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           <button
             type="button"
             onClick={onExitNavigation}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer"
+            className="nr-btn inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg cursor-pointer"
             title="Exit navigation mode"
           >
             <X className="w-3.5 h-3.5" />
@@ -214,46 +266,79 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
       </div>
 
       {/* Primary Maneuver Guidance Spotlight (Google Maps Style) */}
-      <div className="bg-emerald-950/80 rounded-2xl p-4 border border-emerald-600/50 shadow-lg space-y-3">
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-md">
-            {renderManeuverIcon(maneuver.type, 'w-6 h-6 stroke-[2.5]')}
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-0.5">
-              <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
-                {maneuver.distanceToTurnText}
-              </span>
-              <span className="text-slate-400 text-xs">·</span>
-              <span className="text-xs text-emerald-200/80 font-medium">
-                {currentStep.durationText}
-              </span>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={`spotlight-${currentStepIndex}`}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="bg-emerald-950/80 rounded-2xl p-4 border border-emerald-600/50 shadow-lg space-y-3"
+        >
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-md">
+              {renderManeuverIcon(maneuver.type, 'w-6 h-6 stroke-[2.5]')}
             </div>
 
-            <h3 className="text-base sm:text-lg font-extrabold text-white leading-snug">
-              {maneuver.actionTitle}
-            </h3>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-0.5">
+                <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
+                  {maneuver.distanceToTurnText}
+                </span>
+                <span className="text-slate-400 text-xs">·</span>
+                <span className="text-xs text-emerald-200/80 font-medium">
+                  {currentStep.durationText}
+                </span>
+              </div>
 
-            <p className="text-xs text-emerald-100/90 mt-1 leading-relaxed font-medium">
-              {currentStep.instructions}
+              <h3 className="text-base sm:text-lg font-extrabold text-white leading-snug">
+                {maneuver.actionTitle}
+              </h3>
+
+              <p className="text-xs text-emerald-100/90 mt-1 leading-relaxed font-medium">
+                {currentStep.instructions}
+              </p>
+
+              {!isTransit && maneuver.crossingLabel && (
+                <div
+                  className={`mt-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                    maneuver.crossingVerified
+                      ? 'bg-teal-900/80 text-teal-200 border-teal-600'
+                      : 'bg-amber-950/90 text-amber-200 border-amber-700'
+                  }`}
+                >
+                  {maneuver.crossingVerified ? (
+                    <ShieldCheck className="w-3 h-3 text-teal-300 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
+                  )}
+                  <span>{maneuver.crossingLabel}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {!isTransit && (
+            <p className="text-[11px] text-amber-200/90 bg-slate-900/60 px-3 py-1.5 rounded-lg border border-amber-700/40 leading-snug">
+              {maneuver.safetyNote ||
+                'GPS & map guidance do not replace road signs, pedestrian signals, or observing oncoming traffic.'}
             </p>
-          </div>
-        </div>
+          )}
 
-        {/* Next Maneuver Preview if available */}
-        {nextManeuver && (
-          <div className="pt-2.5 border-t border-emerald-800/60 flex items-center gap-2 text-xs text-emerald-200/90">
-            <span className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-wider shrink-0 bg-emerald-900/80 px-1.5 py-0.5 rounded">
-              Then
-            </span>
-            <div className="flex items-center gap-1.5 truncate">
-              {renderManeuverIcon(nextManeuver.type, 'w-3.5 h-3.5 text-emerald-300 shrink-0')}
-              <span className="truncate">{nextManeuver.actionTitle}</span>
+          {/* Next Maneuver Preview if available */}
+          {nextManeuver && (
+            <div className="pt-2.5 border-t border-emerald-800/60 flex items-center gap-2 text-xs text-emerald-200/90">
+              <span className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-wider shrink-0 bg-emerald-900/80 px-1.5 py-0.5 rounded">
+                Then
+              </span>
+              <div className="flex items-center gap-1.5 truncate">
+                {renderManeuverIcon(nextManeuver.type, 'w-3.5 h-3.5 text-emerald-300 shrink-0')}
+                <span className="truncate">{nextManeuver.actionTitle}</span>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </motion.div>
+      </AnimatePresence>
 
       {/* Transit Boarding & Alighting Specifics */}
       {isTransit && transitDetail && (
@@ -334,7 +419,7 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           <button
             type="button"
             onClick={handleToggleGps}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-colors cursor-pointer ${
+            className={`nr-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg border cursor-pointer ${
               gpsStatus === 'tracking'
                 ? 'bg-emerald-950 text-emerald-300 border-emerald-700 hover:bg-emerald-900'
                 : 'bg-slate-700 text-slate-200 border-slate-600 hover:bg-slate-600'
@@ -361,9 +446,11 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           <span className="font-mono text-emerald-400 font-bold">{progressPercent}% Completed</span>
         </div>
         <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300 rounded-full"
-            style={{ width: `${progressPercent}%` }}
+          <motion.div
+            initial={false}
+            animate={{ width: `${progressPercent}%` }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full"
           />
         </div>
       </div>
@@ -374,10 +461,10 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           type="button"
           onClick={handlePrev}
           disabled={currentStepIndex === 0}
-          className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer ${
+          className={`nr-btn flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm cursor-pointer ${
             currentStepIndex === 0
               ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-800'
-              : 'bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700 active:scale-[0.98]'
+              : 'bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700'
           }`}
         >
           <ChevronLeft className="w-4 h-4" />
@@ -388,10 +475,10 @@ export const NavigationGuidancePanel: React.FC<NavigationGuidancePanelProps> = (
           type="button"
           onClick={handleNext}
           disabled={currentStepIndex === totalSteps - 1}
-          className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer ${
+          className={`nr-btn flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm cursor-pointer ${
             currentStepIndex === totalSteps - 1
               ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-800'
-              : 'bg-emerald-600 text-white hover:bg-emerald-500 shadow-md active:scale-[0.98]'
+              : 'bg-emerald-600 text-white hover:bg-emerald-500 shadow-md'
           }`}
         >
           <span>Next Step</span>

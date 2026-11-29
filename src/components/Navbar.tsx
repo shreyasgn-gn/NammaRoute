@@ -36,37 +36,28 @@ export const Navbar: React.FC<NavbarProps> = ({ onScrollTo }) => {
           className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
           aria-label="Main Navigation"
         >
-          <button
-            onClick={() => onScrollTo('route-finder')}
-            className="hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded px-1 cursor-pointer"
-          >
-            Find Route
-          </button>
-          <button
-            onClick={() => onScrollTo('travel-modes')}
-            className="hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded px-1 cursor-pointer"
-          >
-            Travel Modes
-          </button>
-          <button
-            onClick={() => onScrollTo('how-to-use')}
-            className="hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded px-1 cursor-pointer"
-          >
-            How to Use
-          </button>
-          <button
-            onClick={() => onScrollTo('transit-essentials')}
-            className="hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded px-1 cursor-pointer"
-          >
-            Transport Guide
-          </button>
+          {[
+            { id: 'route-finder', label: 'Find Route' },
+            { id: 'travel-modes', label: 'Travel Modes' },
+            { id: 'how-to-use', label: 'How to Use' },
+            { id: 'transit-essentials', label: 'Transport Guide' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              onClick={() => onScrollTo(item.id)}
+              className="relative py-1 hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded px-1 cursor-pointer group"
+            >
+              <span>{item.label}</span>
+              <span className="absolute inset-x-1 bottom-0 h-0.5 bg-emerald-600 rounded-full scale-x-0 group-hover:scale-x-100 transition-transform duration-200 origin-left" />
+            </button>
+          ))}
         </nav>
 
         {/* Zone 3: 1 primary action */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             onClick={() => onScrollTo('route-finder')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-emerald-700 active:bg-emerald-800 transition-colors rounded-lg shadow-sm whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-600 cursor-pointer"
+            className="nr-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-emerald-700 active:bg-emerald-800 rounded-lg shadow-sm hover:shadow whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-emerald-600 cursor-pointer"
           >
             <MapPin className="w-3.5 h-3.5 text-emerald-400" />
             <span>Plan Journey</span>
